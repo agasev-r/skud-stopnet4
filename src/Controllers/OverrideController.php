@@ -75,6 +75,9 @@ final class OverrideController
         $customEnd = !empty($b['custom_end']) ? trim((string)$b['custom_end']) : null;
         $customBreak = isset($b['custom_break_min']) && $b['custom_break_min'] !== '' ? (int)$b['custom_break_min'] : null;
         $overnight = !empty($b['overnight']) ? 1 : 0;
+        if ($type === 'custom_shift' && $customStart !== null && $customEnd !== null && $customEnd <= $customStart) {
+            $overnight = 1;
+        }
         $manualIn = !empty($b['manual_first_in']) ? trim((string)$b['manual_first_in']) : null;
         $manualOut = !empty($b['manual_last_out']) ? trim((string)$b['manual_last_out']) : null;
         $comment = trim((string)($b['comment'] ?? ''));

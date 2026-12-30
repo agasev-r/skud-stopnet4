@@ -5,6 +5,7 @@ namespace App\Controllers;
 
 use App\Auth;
 use App\Database;
+use App\Services\AttendanceCalculator;
 
 final class ScheduleController
 {
@@ -160,8 +161,24 @@ final class ScheduleController
         $name = trim((string)($b['name'] ?? ''));
         $type = (string)($b['type'] ?? 'weekly');
         $rules = $b['rules'] ?? null;
-        if ($name === '' || !in_array($type, ['weekly', 'cycle'], true) || !is_array($rules)) {
+        if ($name === '' || !in_array($type, ['weekly', 'cycle', 'auto'], true) || !is_array($rules)) {
             json_response(['error' => 'Заполните название, тип и правила графика'], 422);
+        }
+
+        if ($type === 'auto') {
+            $normalized = AttendanceCalculator::normalizeAutoConfig($rules);
+            $rules = ['shifts' => $normalized];
+            $defaultBreakMin = (int)($normalized['shift_8']['break'] ?? 0);
+            return [
+                'name' => $name,
+                'type' => 'auto',
+                'rules_json' => json_encode($rules, JSON_UNESCAPED_UNICODE),
+                'grace_late_minutes' => max(0, (int)($b['grace_late_minutes'] ?? 5)),
+                'grace_early_minutes' => max(0, (int)($b['grace_early_minutes'] ?? 5)),
+                'break_minutes' => max(0, $defaultBreakMin),
+                'color' => preg_match('/^#[0-9a-fA-F]{6}$/', (string)($b['color'] ?? '')) ? (string)$b['color'] : '#0891b2',
+                'description' => trim((string)($b['description'] ?? '')),
+            ];
         }
 
         $rootBreakStart = self::normalizeHm($rules['break_start'] ?? ($b['break_start'] ?? null));
@@ -179,6 +196,11 @@ final class ScheduleController
                 if (!is_array($dRule) || empty($dRule['work'])) {
                     continue;
                 }
+                $st = self::normalizeHm($dRule['start'] ?? null) ?? '08:00';
+                $en = self::normalizeHm($dRule['end'] ?? null) ?? '16:30';
+                $dRule['start'] = $st;
+                $dRule['end'] = $en;
+                $dRule['overnight'] = !empty($dRule['overnight']) || ($en <= $st);
                 $bs = self::normalizeHm($dRule['break_start'] ?? $rootBreakStart);
                 $be = self::normalizeHm($dRule['break_end'] ?? $rootBreakEnd);
                 if ($bs !== null && $be !== null) {
@@ -196,6 +218,11 @@ final class ScheduleController
                 if (!is_array($slot) || empty($slot['work'])) {
                     continue;
                 }
+                $st = self::normalizeHm($slot['start'] ?? null) ?? '08:00';
+                $en = self::normalizeHm($slot['end'] ?? null) ?? '20:00';
+                $slot['start'] = $st;
+                $slot['end'] = $en;
+                $slot['overnight'] = !empty($slot['overnight']) || ($en <= $st);
                 $bs = self::normalizeHm($slot['break_start'] ?? $rootBreakStart);
                 $be = self::normalizeHm($slot['break_end'] ?? $rootBreakEnd);
                 if ($bs !== null && $be !== null) {
