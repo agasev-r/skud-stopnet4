@@ -3,9 +3,10 @@ declare(strict_types=1);
 
 namespace App\Controllers;
 
+use App\Audit;
 use App\Auth;
 use App\Database;
-use App\Services\AttendanceCalculator;
+use App\Services\DepartmentSchedulePresetService;
 
 final class ScheduleController
 {
@@ -124,6 +125,29 @@ final class ScheduleController
         json_response(['ok' => true]);
     }
 
+    public static function applyEnterprisePresets(): void
+    {
+        Auth::requireUser(['admin', 'manager']);
+        Auth::verifyCsrf();
+        $b = read_json_body();
+        $overwrite = !empty($b['overwrite']);
+        $reqSrv = isset($b['server_id']) && $b['server_id'] !== '' ? (int)$b['server_id'] : null;
+        $serverId = Auth::scopedServerId($reqSrv);
+
+        $res = DepartmentSchedulePresetService::applyToDatabase(Database::pdo(), $overwrite, $serverId);
+        Audit::log(
+            'apply_schedule_presets',
+            sprintf(
+                'Автонастройка графиков: создано %d, подразделений %d, сотрудников %d%s',
+                $res['schedules_created'],
+                $res['departments_updated'],
+                $res['employees_updated'],
+                $overwrite ? ' (с перезаписью)' : ''
+            )
+        );
+        json_response($res);
+    }
+
     private static function calcBreakMinutes(?string $start, ?string $end, int $fallback): int
     {
         $s = trim((string)$start);
@@ -163,22 +187,6 @@ final class ScheduleController
         $rules = $b['rules'] ?? null;
         if ($name === '' || !in_array($type, ['weekly', 'cycle', 'auto'], true) || !is_array($rules)) {
             json_response(['error' => 'Заполните название, тип и правила графика'], 422);
-        }
-
-        if ($type === 'auto') {
-            $normalized = AttendanceCalculator::normalizeAutoConfig($rules);
-            $rules = ['shifts' => $normalized];
-            $defaultBreakMin = (int)($normalized['shift_8']['break'] ?? 0);
-            return [
-                'name' => $name,
-                'type' => 'auto',
-                'rules_json' => json_encode($rules, JSON_UNESCAPED_UNICODE),
-                'grace_late_minutes' => max(0, (int)($b['grace_late_minutes'] ?? 5)),
-                'grace_early_minutes' => max(0, (int)($b['grace_early_minutes'] ?? 5)),
-                'break_minutes' => max(0, $defaultBreakMin),
-                'color' => preg_match('/^#[0-9a-fA-F]{6}$/', (string)($b['color'] ?? '')) ? (string)$b['color'] : '#0891b2',
-                'description' => trim((string)($b['description'] ?? '')),
-            ];
         }
 
         $rootBreakStart = self::normalizeHm($rules['break_start'] ?? ($b['break_start'] ?? null));
@@ -235,6 +243,55 @@ final class ScheduleController
                 }
                 $rules['cycle'][$idx] = $slot;
             }
+        } elseif ($type === 'auto') {
+            $offBehavior = (string)($rules['off_day_behavior'] ?? 'shift_off');
+            if (!in_array($offBehavior, ['shift_off', 'infer_from_history', 'weekday_required'], true)) {
+                $offBehavior = 'shift_off';
+            }
+            $rules['off_day_behavior'] = $offBehavior;
+            $rules['free_passes'] = !empty($rules['free_passes']);
+
+            $rawShifts = isset($rules['shifts']) && is_array($rules['shifts']) ? $rules['shifts'] : [];
+            $cleanShifts = [];
+            foreach ($rawShifts as $idx => $sh) {
+                if (!is_array($sh)) {
+                    continue;
+                }
+                $sStart = self::normalizeHm($sh['start'] ?? null);
+                $sEnd = self::normalizeHm($sh['end'] ?? null);
+                if ($sStart === null || $sEnd === null) {
+                    continue;
+                }
+                $is24h = !empty($sh['is_24h']) || ($sStart === $sEnd);
+                $overnight = !empty($sh['overnight']) || $is24h || ($sEnd <= $sStart);
+                $lbl = trim((string)($sh['label'] ?? ''));
+                if ($lbl === '') {
+                    $lbl = $is24h ? 'Сутки' : ($overnight ? 'Ночная смена' : 'Смена ' . (count($cleanShifts) + 1));
+                }
+                $bs = self::normalizeHm($sh['break_start'] ?? $rootBreakStart);
+                $be = self::normalizeHm($sh['break_end'] ?? $rootBreakEnd);
+                $slot = [
+                    'label' => $lbl,
+                    'start' => $sStart,
+                    'end' => $sEnd,
+                    'overnight' => $overnight,
+                    'is_24h' => $is24h,
+                ];
+                if ($rules['free_passes']) {
+                    $slot['break'] = 0;
+                } elseif ($bs !== null && $be !== null) {
+                    $slot['break_start'] = $bs;
+                    $slot['break_end'] = $be;
+                    $slot['break'] = self::calcBreakMinutes($bs, $be, (int)($sh['break'] ?? $defaultBreakMin));
+                } else {
+                    $slot['break'] = max(0, (int)($sh['break'] ?? $defaultBreakMin));
+                }
+                $cleanShifts[] = $slot;
+            }
+            if ($cleanShifts === []) {
+                json_response(['error' => 'Добавьте хотя бы один вариант смены для автоопределения'], 422);
+            }
+            $rules['shifts'] = $cleanShifts;
         }
 
         return [

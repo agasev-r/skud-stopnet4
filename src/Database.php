@@ -409,40 +409,8 @@ final class Database
                 $pdo->exec("CREATE INDEX IF NOT EXISTS idx_canteen_server_date ON canteen_overrides(server_id, work_date)");
             }
         }
-        self::ensureAutoScheduleSeeded($pdo);
-    }
 
-    private static function ensureAutoScheduleSeeded(PDO $pdo): void
-    {
-        $st = $pdo->prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'auto_schedule_seeded' LIMIT 1");
-        $st->execute();
-        if ($st->fetchColumn() !== false) {
-            return;
-        }
-
-        $now = date('Y-m-d H:i:s');
-        $cnt = (int)$pdo->query("SELECT COUNT(*) FROM schedules WHERE type = 'auto'")->fetchColumn();
-        if ($cnt === 0) {
-            $rules = json_encode(['shifts' => Services\AttendanceCalculator::defaultAutoConfig()], JSON_UNESCAPED_UNICODE);
-            $pdo->prepare(
-                'INSERT INTO schedules (name, type, rules_json, grace_late_minutes, grace_early_minutes, break_minutes, color, description, created_at, updated_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-            )->execute([
-                'Автоопределение (8ч / 12ч / 24ч)',
-                'auto',
-                $rules,
-                5,
-                5,
-                30,
-                '#0891b2',
-                'Автоматическое определение смены по факту проходов КПП: 8ч (08:00–16:30), 12ч день (08:00–20:00), 12ч ночь (20:00–08:00), 24ч сутки (08:00–08:00)',
-                $now,
-                $now,
-            ]);
-        }
-
-        $pdo->prepare('INSERT INTO app_settings (setting_key, setting_value, updated_at) VALUES (?, ?, ?)')
-            ->execute(['auto_schedule_seeded', '1', $now]);
+        Services\DepartmentSchedulePresetService::applyToDatabase($pdo, false);
     }
 
     /** @return string[] */

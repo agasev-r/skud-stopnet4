@@ -65,9 +65,6 @@ final class EmployeeController
             if ($mode === 'free') {
                 $r['schedule_name'] = 'Свободное посещение';
                 $r['schedule_color'] = '#0284c7';
-            } elseif ($mode === 'auto') {
-                $r['schedule_name'] = 'Автоопределение (8ч / 12ч / 24ч)';
-                $r['schedule_color'] = '#0891b2';
             } elseif ($mode === 'custom' && $custom && !empty($custom['start']) && !empty($custom['end'])) {
                 $r['schedule_name'] = 'Индивидуальный (' . $custom['start'] . '–' . $custom['end'] . ')';
                 $r['schedule_color'] = '#0d9488';
@@ -103,29 +100,24 @@ final class EmployeeController
         $branchId = array_key_exists('branch_id', $b)
             ? ($b['branch_id'] === null || $b['branch_id'] === '' ? null : (int)$b['branch_id'])
             : ($emp['branch_id'] !== null ? (int)$emp['branch_id'] : null);
-        $attMode = array_key_exists('attendance_mode', $b) && in_array((string)$b['attendance_mode'], ['schedule', 'auto', 'custom', 'free'], true)
+        $attMode = array_key_exists('attendance_mode', $b) && in_array((string)$b['attendance_mode'], ['schedule', 'custom', 'free'], true)
             ? (string)$b['attendance_mode']
             : (string)($emp['attendance_mode'] ?? 'schedule');
         $customJson = $emp['custom_schedule_json'] ?? null;
         if (array_key_exists('custom_schedule', $b)) {
             if (is_array($b['custom_schedule'])) {
                 $cs = $b['custom_schedule'];
-                $normStart = preg_match('/^\d{1,2}:\d{2}$/', (string)($cs['start'] ?? '')) ? sprintf('%02d:%02d', ...(array_map('intval', explode(':', (string)$cs['start'])))) : '08:30';
-                $normEnd = preg_match('/^\d{1,2}:\d{2}$/', (string)($cs['end'] ?? '')) ? sprintf('%02d:%02d', ...(array_map('intval', explode(':', (string)$cs['end'])))) : '17:30';
                 $norm = [
-                    'start' => $normStart,
-                    'end' => $normEnd,
+                    'start' => preg_match('/^\d{1,2}:\d{2}$/', (string)($cs['start'] ?? '')) ? sprintf('%02d:%02d', ...(array_map('intval', explode(':', (string)$cs['start'])))) : '08:30',
+                    'end' => preg_match('/^\d{1,2}:\d{2}$/', (string)($cs['end'] ?? '')) ? sprintf('%02d:%02d', ...(array_map('intval', explode(':', (string)$cs['end'])))) : '17:30',
                     'break_start' => preg_match('/^\d{1,2}:\d{2}$/', (string)($cs['break_start'] ?? '')) ? sprintf('%02d:%02d', ...(array_map('intval', explode(':', (string)$cs['break_start'])))) : '',
                     'break_end' => preg_match('/^\d{1,2}:\d{2}$/', (string)($cs['break_end'] ?? '')) ? sprintf('%02d:%02d', ...(array_map('intval', explode(':', (string)$cs['break_end'])))) : '',
                     'break_minutes' => max(0, min(360, (int)($cs['break_minutes'] ?? 0))),
                     'grace_late_minutes' => max(0, min(180, (int)($cs['grace_late_minutes'] ?? 5))),
                     'grace_early_minutes' => max(0, min(180, (int)($cs['grace_early_minutes'] ?? 5))),
-                    'overnight' => !empty($cs['overnight']) || ($normEnd <= $normStart),
+                    'overnight' => !empty($cs['overnight']),
                     'days' => array_values(array_filter(array_map('intval', (array)($cs['days'] ?? [1, 2, 3, 4, 5])), static fn($d) => $d >= 1 && $d <= 7)),
                 ];
-                if (isset($cs['auto']) && is_array($cs['auto'])) {
-                    $norm['auto'] = AttendanceCalculator::normalizeAutoConfig($cs['auto']);
-                }
                 $customJson = json_encode($norm, JSON_UNESCAPED_UNICODE);
             } elseif ($b['custom_schedule'] === null) {
                 $customJson = null;
@@ -168,7 +160,7 @@ final class EmployeeController
 
         $pdo = Database::pdo();
         $pdo->beginTransaction();
-        $upd = $pdo->prepare("UPDATE employees SET schedule_id = ?, cycle_anchor_date = ?, attendance_mode = 'schedule', updated_at = ? WHERE id = ?");
+        $upd = $pdo->prepare('UPDATE employees SET schedule_id = ?, cycle_anchor_date = ?, updated_at = ? WHERE id = ?');
         $now = Database::now();
         foreach ($ids as $rawId) {
             $eid = (int)$rawId;
@@ -224,9 +216,6 @@ final class EmployeeController
         if ($emp['attendance_mode'] === 'free') {
             $emp['schedule_name'] = 'Свободное посещение';
             $emp['schedule_color'] = '#0284c7';
-        } elseif ($emp['attendance_mode'] === 'auto') {
-            $emp['schedule_name'] = 'Автоопределение (8ч / 12ч / 24ч)';
-            $emp['schedule_color'] = '#0891b2';
         } elseif ($emp['attendance_mode'] === 'custom' && $empCustom && !empty($empCustom['start']) && !empty($empCustom['end'])) {
             $emp['schedule_name'] = 'Индивидуальный (' . $empCustom['start'] . '–' . $empCustom['end'] . ')';
             $emp['schedule_color'] = '#0d9488';

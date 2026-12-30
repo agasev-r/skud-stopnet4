@@ -227,245 +227,6 @@ final class AttendanceCalculator
         return max(0, min(360, $diff));
     }
 
-    private static function hmToMinutes(?string $hm): ?int
-    {
-        $v = trim((string)$hm);
-        if (!preg_match('/^(\d{1,2}):(\d{2})$/', $v, $m)) {
-            return null;
-        }
-        $h = (int)$m[1];
-        $min = (int)$m[2];
-        if ($h < 0 || $h > 23 || $min < 0 || $min > 59) {
-            return null;
-        }
-        return $h * 60 + $min;
-    }
-
-    private static function normalizeHm(?string $hm, ?string $fallback = null): ?string
-    {
-        $v = trim((string)$hm);
-        if (!preg_match('/^(\d{1,2}):(\d{2})$/', $v, $m)) {
-            return $fallback;
-        }
-        $h = (int)$m[1];
-        $min = (int)$m[2];
-        if ($h < 0 || $h > 23 || $min < 0 || $min > 59) {
-            return $fallback;
-        }
-        return sprintf('%02d:%02d', $h, $min);
-    }
-
-    public static function defaultAutoConfig(): array
-    {
-        return [
-            'shift_8' => [
-                'enabled' => true,
-                'label' => '8ч',
-                'start' => '08:00',
-                'end' => '16:30',
-                'break_start' => '12:00',
-                'break_end' => '12:30',
-                'break' => 30,
-                'overnight' => false,
-            ],
-            'shift_12_day' => [
-                'enabled' => true,
-                'label' => '12ч (день)',
-                'start' => '08:00',
-                'end' => '20:00',
-                'break_start' => '12:00',
-                'break_end' => '13:00',
-                'break' => 60,
-                'overnight' => false,
-            ],
-            'shift_12_night' => [
-                'enabled' => true,
-                'label' => '12ч (ночь)',
-                'start' => '20:00',
-                'end' => '08:00',
-                'break_start' => null,
-                'break_end' => null,
-                'break' => 0,
-                'overnight' => true,
-            ],
-            'shift_24' => [
-                'enabled' => true,
-                'label' => '24ч (сутки)',
-                'start' => '08:00',
-                'end' => '08:00',
-                'break_start' => null,
-                'break_end' => null,
-                'break' => 0,
-                'overnight' => true,
-            ],
-        ];
-    }
-
-    public static function normalizeAutoConfig(array $raw): array
-    {
-        $defaults = self::defaultAutoConfig();
-        $src = (isset($raw['shifts']) && is_array($raw['shifts'])) ? $raw['shifts'] : $raw;
-        $out = [];
-        foreach ($defaults as $key => $def) {
-            $item = (isset($src[$key]) && is_array($src[$key])) ? $src[$key] : [];
-            $enabled = array_key_exists('enabled', $item) ? !empty($item['enabled']) : $def['enabled'];
-            $start = self::normalizeHm($item['start'] ?? null, $def['start']) ?? $def['start'];
-            $end = self::normalizeHm($item['end'] ?? null, $def['end']) ?? $def['end'];
-            $bs = self::normalizeHm($item['break_start'] ?? null, null);
-            $be = self::normalizeHm($item['break_end'] ?? null, null);
-            if ($bs === null || $be === null) {
-                if (!array_key_exists('break_start', $item) && !array_key_exists('break_end', $item)) {
-                    $bs = $def['break_start'];
-                    $be = $def['break_end'];
-                } else {
-                    $bs = null;
-                    $be = null;
-                }
-            }
-            $fallbackBreak = array_key_exists('break', $item) ? max(0, (int)$item['break']) : $def['break'];
-            $brk = ($bs !== null && $be !== null) ? self::calcBreakDuration($bs, $be, $fallbackBreak) : $fallbackBreak;
-            $label = trim((string)($item['label'] ?? ''));
-            if ($label === '') {
-                $label = $def['label'];
-            }
-            $overnight = in_array($key, ['shift_12_night', 'shift_24'], true) ? true : ($end <= $start);
-            $out[$key] = [
-                'enabled' => $enabled,
-                'label' => $label,
-                'start' => $start,
-                'end' => $end,
-                'break_start' => $bs,
-                'break_end' => $be,
-                'break' => max(0, min(360, $brk)),
-                'overnight' => $overnight,
-            ];
-        }
-        return $out;
-    }
-
-    /**
-     * Split morning events belonging to a previous open overnight/24h shift from today's own shift events.
-     * @return array{0: array, 1: array}
-     */
-    private static function splitOvernightPrefix(array $events, bool $prevEndedOpenIn): array
-    {
-        if (!$prevEndedOpenIn || $events === []) {
-            return [[], $events];
-        }
-        $first = $events[0];
-        $firstTime = substr((string)$first['event_time'], 11, 8);
-        if ((string)$first['direction'] !== 'out' && $firstTime >= '06:00:00') {
-            return [[], $events];
-        }
-
-        $hasAfternoonEvents = false;
-        foreach ($events as $ev) {
-            if (substr((string)$ev['event_time'], 11, 8) >= '13:00:00') {
-                $hasAfternoonEvents = true;
-                break;
-            }
-        }
-
-        $belongsToPrev = [];
-        $splitIdx = 0;
-        $count = count($events);
-        for ($i = 0; $i < $count; $i++) {
-            $ev = $events[$i];
-            $t = substr((string)$ev['event_time'], 11, 8);
-            if ($t >= '13:00:00') {
-                break;
-            }
-            $belongsToPrev[] = $ev;
-            $splitIdx = $i + 1;
-
-            if ((string)$ev['direction'] === 'out' && $t >= '05:00:00') {
-                $next = $events[$i + 1] ?? null;
-                if ($next === null || substr((string)$next['event_time'], 11, 8) >= '13:00:00') {
-                    break;
-                }
-                $nextTime = substr((string)$next['event_time'], 11, 8);
-                if ((string)$next['direction'] !== 'out' && $nextTime >= '06:30:00' && $hasAfternoonEvents) {
-                    break;
-                }
-            }
-        }
-
-        return [$belongsToPrev, array_slice($events, $splitIdx)];
-    }
-
-    private static function detectAutoShift(
-        string $date,
-        string $firstIn,
-        ?string $lastOut,
-        array $autoCfg,
-        int $nowTs,
-        string $todayDate
-    ): array {
-        $defaults = self::defaultAutoConfig();
-        $cfg = self::normalizeAutoConfig($autoCfg);
-        $inTs = strtotime($firstIn);
-        $inHm = substr($firstIn, 11, 5);
-        $inMin = self::hmToMinutes($inHm);
-        $outTs = $lastOut !== null ? strtotime($lastOut) : null;
-        $outHm = $lastOut !== null ? substr($lastOut, 11, 5) : null;
-        $crossedMidnight = ($lastOut !== null && substr($lastOut, 0, 10) > $date);
-
-        $grossMin = ($outTs !== null && $outTs > $inTs) ? (int)round(($outTs - $inTs) / 60) : null;
-        $elapsedMin = ($outTs === null && $date === $todayDate && $nowTs > $inTs) ? (int)round(($nowTs - $inTs) / 60) : null;
-        $dur = $grossMin ?? $elapsedMin;
-
-        $nightStartMin = self::hmToMinutes($cfg['shift_12_night']['start'] ?? '20:00') ?? 1200;
-        $nightThresholdMin = max(15 * 60, $nightStartMin - 5 * 60);
-
-        $fallbackFirstEnabled = static function (array $cfg, array $defaults): array {
-            $order = [
-                'shift_12_day' => '12h_day',
-                'shift_24' => '24h',
-                'shift_12_night' => '12h_night',
-                'shift_8' => '8h',
-            ];
-            foreach ($order as $k => $kind) {
-                if (!empty($cfg[$k]['enabled'])) {
-                    return array_merge($cfg[$k], ['kind' => $kind]);
-                }
-            }
-            return array_merge($defaults['shift_8'], ['kind' => '8h']);
-        };
-
-        if ($inMin !== null && $inMin >= $nightThresholdMin) {
-            if (!empty($cfg['shift_24']['enabled']) && $grossMin !== null && $grossMin >= 17 * 60) {
-                $nStart = $cfg['shift_12_night']['start'];
-                return array_merge($cfg['shift_24'], [
-                    'kind' => '24h',
-                    'start' => $nStart,
-                    'end' => $nStart,
-                    'overnight' => true,
-                ]);
-            }
-            if (!empty($cfg['shift_12_night']['enabled'])) {
-                return array_merge($cfg['shift_12_night'], ['kind' => '12h_night']);
-            }
-            return $fallbackFirstEnabled($cfg, $defaults);
-        }
-
-        if (
-            !empty($cfg['shift_24']['enabled'])
-            && (($crossedMidnight && $dur !== null && $dur >= 16 * 60) || ($lastOut === null && $date === $todayDate && $elapsedMin !== null && $elapsedMin >= 16 * 60))
-        ) {
-            return array_merge($cfg['shift_24'], ['kind' => '24h']);
-        }
-        if (
-            !empty($cfg['shift_12_day']['enabled'])
-            && (($dur !== null && $dur >= 615) || ($outHm !== null && !$crossedMidnight && (self::hmToMinutes($outHm) ?? 0) >= 18 * 60 + 45) || $crossedMidnight)
-        ) {
-            return array_merge($cfg['shift_12_day'], ['kind' => '12h_day']);
-        }
-        if (!empty($cfg['shift_8']['enabled'])) {
-            return array_merge($cfg['shift_8'], ['kind' => '8h']);
-        }
-        return $fallbackFirstEnabled($cfg, $defaults);
-    }
-
     public static function resolveDayPlan(array $employee, string $date, array $ctx): array
     {
         $empId = (int)$employee['id'];
@@ -497,22 +258,20 @@ final class AttendanceCalculator
         }
 
         if ($ovr !== null && $ovr['override_type'] === 'custom_shift' && !empty($ovr['custom_start']) && !empty($ovr['custom_end'])) {
-            $ovrStart = self::normalizeHm((string)$ovr['custom_start'], (string)$ovr['custom_start']) ?? (string)$ovr['custom_start'];
-            $ovrEnd = self::normalizeHm((string)$ovr['custom_end'], (string)$ovr['custom_end']) ?? (string)$ovr['custom_end'];
             return [
                 'is_work' => true,
                 'leave_type' => null,
                 'schedule_id' => null,
                 'schedule_name' => 'Разовая смена',
                 'schedule_color' => '#8b5cf6',
-                'start' => $ovrStart,
-                'end' => $ovrEnd,
+                'start' => $ovr['custom_start'],
+                'end' => $ovr['custom_end'],
                 'break_start' => null,
                 'break_end' => null,
                 'break_minutes' => (int)($ovr['custom_break_min'] ?? 30),
                 'grace_late' => 5,
                 'grace_early' => 5,
-                'overnight' => ((int)($ovr['overnight'] ?? 0) === 1) || ($ovrEnd <= $ovrStart),
+                'overnight' => ((int)($ovr['overnight'] ?? 0) === 1) || ((string)$ovr['custom_end'] <= (string)$ovr['custom_start']),
                 'override' => $ovr,
             ];
         }
@@ -540,29 +299,6 @@ final class AttendanceCalculator
                 'grace_early' => 0,
                 'overnight' => false,
                 'override' => $ovr,
-            ];
-        }
-
-        if ($attMode === 'auto') {
-            $autoCfg = self::normalizeAutoConfig(isset($customCfg['auto']) && is_array($customCfg['auto']) ? $customCfg['auto'] : $customCfg);
-            return [
-                'is_work' => false,
-                'is_auto' => true,
-                'auto_config' => $autoCfg,
-                'leave_type' => null,
-                'schedule_id' => null,
-                'schedule_name' => 'Автоопределение (8ч / 12ч / 24ч)',
-                'schedule_color' => '#0891b2',
-                'start' => null,
-                'end' => null,
-                'break_start' => null,
-                'break_end' => null,
-                'break_minutes' => 0,
-                'grace_late' => max(0, (int)($customCfg['grace_late_minutes'] ?? 5)),
-                'grace_early' => max(0, (int)($customCfg['grace_early_minutes'] ?? 5)),
-                'overnight' => false,
-                'override' => $ovr,
-                'holiday' => $ctx['holidays'][$date] ?? null,
             ];
         }
 
@@ -686,21 +422,22 @@ final class AttendanceCalculator
             return [
                 'is_work' => false,
                 'is_auto' => true,
-                'auto_config' => self::normalizeAutoConfig($rules),
+                'auto_rules' => $rules,
                 'leave_type' => null,
                 'schedule_id' => (int)$sched['id'],
                 'schedule_name' => $sched['name'],
-                'schedule_color' => $sched['color'] ?: '#0891b2',
+                'schedule_color' => $sched['color'] ?: '#7c3aed',
                 'start' => null,
                 'end' => null,
-                'break_start' => null,
-                'break_end' => null,
-                'break_minutes' => 0,
+                'break_start' => $rules['break_start'] ?? null,
+                'break_end' => $rules['break_end'] ?? null,
+                'break_minutes' => $defaultBreak,
                 'grace_late' => $graceLate,
                 'grace_early' => $graceEarly,
                 'overnight' => false,
+                'is_24h' => false,
+                'free_passes' => !empty($rules['free_passes']),
                 'override' => $ovr,
-                'holiday' => $ctx['holidays'][$date] ?? null,
             ];
         }
 
@@ -724,8 +461,10 @@ final class AttendanceCalculator
                 $bEnd = null;
             }
             $bMin = $isWork ? self::calcBreakDuration($bStart, $bEnd, (int)($slot['break'] ?? $defaultBreak)) : 0;
-            $slotStart = $isWork ? (self::normalizeHm($slot['start'] ?? null, '08:00') ?? '08:00') : null;
-            $slotEnd = $isWork ? (self::normalizeHm($slot['end'] ?? null, '20:00') ?? '20:00') : null;
+            $slotStart = $isWork ? ($slot['start'] ?? '08:00') : null;
+            $slotEnd = $isWork ? ($slot['end'] ?? '20:00') : null;
+            $slotOvernight = $isWork && (!empty($slot['overnight']) || ($slotStart !== null && $slotEnd !== null && $slotEnd <= $slotStart));
+            $slotIs24h = $isWork && (!empty($slot['is_24h']) || ($slotOvernight && $slotStart !== null && $slotStart === $slotEnd));
             return [
                 'is_work' => $isWork,
                 'leave_type' => null,
@@ -739,7 +478,8 @@ final class AttendanceCalculator
                 'break_minutes' => $bMin,
                 'grace_late' => $graceLate,
                 'grace_early' => $graceEarly,
-                'overnight' => $isWork && (!empty($slot['overnight']) || ($slotStart !== null && $slotEnd !== null && $slotEnd <= $slotStart)),
+                'overnight' => $slotOvernight,
+                'is_24h' => $slotIs24h,
                 'override' => $ovr,
             ];
         }
@@ -825,76 +565,54 @@ final class AttendanceCalculator
         $todayDate = date('Y-m-d', $nowTs);
 
         $plan = self::resolveDayPlan($employee, $date, $ctx);
-        $prevPlan = self::resolveDayPlan($employee, $prevDate, $ctx);
-
-        // Gather relevant events, respecting overnight shifts
         $dayEvents = [];
-        $evPrev = $ctx['events'][$empId][$prevDate] ?? [];
-        $evToday = $ctx['events'][$empId][$date] ?? [];
-        $evNext = $ctx['events'][$empId][$nextDate] ?? [];
-        $prevEndedOpenIn = ($evPrev !== [] && (string)$evPrev[count($evPrev) - 1]['direction'] === 'in');
 
         if (!empty($plan['is_auto'])) {
-            [, $todayOwn] = self::splitOvernightPrefix($evToday, $prevEndedOpenIn);
-            $dayEvents = $todayOwn;
-            if ($dayEvents !== []) {
-                $lastToday = $dayEvents[count($dayEvents) - 1];
-                $todayEndedOpenIn = ((string)$lastToday['direction'] === 'in')
-                    || (count($dayEvents) === 1 && (string)$lastToday['direction'] === 'unknown' && substr((string)$lastToday['event_time'], 11, 8) >= '15:00:00');
-                if ($todayEndedOpenIn && $evNext !== []) {
-                    [$nextPrefix, ] = self::splitOvernightPrefix($evNext, true);
-                    foreach ($nextPrefix as $nev) {
-                        $dayEvents[] = $nev;
-                    }
-                }
-            }
-        } elseif (!empty($plan['is_work']) && !empty($plan['overnight'])) {
-            $planStartHm = (string)($plan['start'] ?? '20:00');
-            if ($planStartHm < '14:00') {
-                // 24-hour shift (e.g., 08:00–08:00): keep today's own events and attach next morning exit prefix
-                [, $todayOwn] = self::splitOvernightPrefix($evToday, $prevEndedOpenIn);
-                $dayEvents = $todayOwn;
-                if ($dayEvents !== [] && $evNext !== []) {
-                    [$nextPrefix, ] = self::splitOvernightPrefix($evNext, true);
-                    foreach ($nextPrefix as $nev) {
-                        $dayEvents[] = $nev;
-                    }
-                }
-            } else {
-                // Evening/night shift (e.g., 20:00–08:00)
-                foreach ($evToday as $ev) {
-                    if (substr((string)$ev['event_time'], 11, 8) >= '12:00:00') {
-                        $dayEvents[] = $ev;
-                    }
-                }
-                if ($evNext !== []) {
-                    [$nextPrefix, ] = self::splitOvernightPrefix($evNext, true);
-                    foreach ($nextPrefix as $ev) {
-                        if (substr((string)$ev['event_time'], 11, 8) < '13:00:00') {
-                            $dayEvents[] = $ev;
-                        }
-                    }
-                }
-            }
+            [$plan, $dayEvents] = self::resolveAutoPlanAndEvents($employee, $date, $prevDate, $nextDate, $plan, $ctx, $nowTs, $todayDate);
         } else {
-            if (!empty($prevPlan['is_work']) && !empty($prevPlan['overnight'])) {
-                if (!empty($plan['is_work']) && $plan['start'] !== null && $plan['start'] < '12:00') {
-                    [, $dayEvents] = self::splitOvernightPrefix($evToday, $prevEndedOpenIn);
-                } else {
-                    foreach ($evToday as $ev) {
-                        if (substr((string)$ev['event_time'], 11, 8) >= '12:00:00') {
-                            $dayEvents[] = $ev;
-                        }
+            $prevPlan = self::resolveDayPlan($employee, $prevDate, $ctx);
+            if (!empty($prevPlan['is_auto'])) {
+                [$prevPlan, ] = self::resolveAutoPlanAndEvents($employee, $prevDate, date('Y-m-d', strtotime($prevDate . ' -1 day')), $date, $prevPlan, $ctx, $nowTs, $todayDate);
+            }
+
+            // Gather relevant events, respecting overnight and 24-hour shifts
+            $evPrev = $ctx['events'][$empId][$prevDate] ?? [];
+            $evToday = $ctx['events'][$empId][$date] ?? [];
+            $evNext = $ctx['events'][$empId][$nextDate] ?? [];
+            $prevEndedOpenIn = ($evPrev !== [] && (string)$evPrev[count($evPrev) - 1]['direction'] === 'in');
+
+            if (!empty($plan['is_work']) && !empty($plan['overnight'])) {
+                $is24hShift = !empty($plan['is_24h']) || ($plan['start'] !== null && $plan['end'] !== null && $plan['start'] === $plan['end']);
+                foreach ($evToday as $ev) {
+                    if ($is24hShift || substr((string)$ev['event_time'], 11, 8) >= '12:00:00') {
+                        $dayEvents[] = $ev;
+                    }
+                }
+                foreach ($evNext as $ev) {
+                    if (substr((string)$ev['event_time'], 11, 8) < '12:00:00') {
+                        $dayEvents[] = $ev;
                     }
                 }
             } else {
-                [, $dayEvents] = self::splitOvernightPrefix($evToday, $prevEndedOpenIn);
-            }
-            if ($dayEvents !== [] && substr((string)$dayEvents[0]['event_time'], 11, 8) >= '15:00:00' && (string)$dayEvents[count($dayEvents) - 1]['direction'] === 'in') {
-                foreach ($evNext as $ev) {
-                    if ((string)$ev['direction'] === 'out' && substr((string)$ev['event_time'], 11, 8) < '13:00:00') {
-                        $dayEvents[] = $ev;
-                        break;
+                $minTime = (!empty($prevPlan['is_work']) && !empty($prevPlan['overnight'])) ? '12:00:00' : '00:00:00';
+                $skippingPrevExit = $prevEndedOpenIn;
+                foreach ($evToday as $ev) {
+                    $t = substr((string)$ev['event_time'], 11, 8);
+                    if ($t < $minTime) {
+                        continue;
+                    }
+                    if ($skippingPrevExit && (string)$ev['direction'] === 'out' && $t < '12:00:00') {
+                        continue;
+                    }
+                    $skippingPrevExit = false;
+                    $dayEvents[] = $ev;
+                }
+                if ($dayEvents !== [] && substr((string)$dayEvents[0]['event_time'], 11, 8) >= '15:00:00' && (string)$dayEvents[count($dayEvents) - 1]['direction'] === 'in') {
+                    foreach ($evNext as $ev) {
+                        if ((string)$ev['direction'] === 'out' && substr((string)$ev['event_time'], 11, 8) < '12:00:00') {
+                            $dayEvents[] = $ev;
+                            break;
+                        }
                     }
                 }
             }
@@ -906,17 +624,24 @@ final class AttendanceCalculator
         $lastOut = null;
 
         if ($dayEvents !== []) {
-            $firstInIdx = null;
-            foreach ($dayEvents as $idx => $ev) {
-                if ((string)$ev['direction'] !== 'out') {
-                    $firstInIdx = $idx;
-                    break;
-                }
-            }
-            if ($firstInIdx !== null) {
-                $firstIn = (string)$dayEvents[$firstInIdx]['event_time'];
-                if (count($dayEvents) > $firstInIdx + 1) {
+            if (!empty($plan['free_passes'])) {
+                $firstIn = (string)$dayEvents[0]['event_time'];
+                if (count($dayEvents) > 1) {
                     $lastOut = (string)$dayEvents[count($dayEvents) - 1]['event_time'];
+                }
+            } else {
+                $firstInIdx = null;
+                foreach ($dayEvents as $idx => $ev) {
+                    if ((string)$ev['direction'] !== 'out') {
+                        $firstInIdx = $idx;
+                        break;
+                    }
+                }
+                if ($firstInIdx !== null) {
+                    $firstIn = (string)$dayEvents[$firstInIdx]['event_time'];
+                    if (count($dayEvents) > $firstInIdx + 1) {
+                        $lastOut = (string)$dayEvents[count($dayEvents) - 1]['event_time'];
+                    }
                 }
             }
         }
@@ -926,33 +651,8 @@ final class AttendanceCalculator
                 $firstIn = self::normalizeManualTime($date, (string)$ovr['manual_first_in'], false);
             }
             if (!empty($ovr['manual_last_out'])) {
-                $manOutStr = (string)$ovr['manual_last_out'];
-                $isNext = (!empty($plan['overnight']) || !empty($plan['is_auto']))
-                    && strlen($manOutStr) <= 5
-                    && (($plan['start'] !== null && $manOutStr <= $plan['start']) || ($firstIn !== null && $manOutStr <= substr($firstIn, 11, 5)));
-                $lastOut = self::normalizeManualTime($isNext ? $nextDate : $date, $manOutStr, false);
-            }
-        }
-
-        $detectedShift = null;
-        if (!empty($plan['is_auto'])) {
-            if ($firstIn !== null) {
-                $det = self::detectAutoShift($date, $firstIn, $lastOut, $plan['auto_config'] ?? self::defaultAutoConfig(), $nowTs, $todayDate);
-                $detectedShift = $det['kind'];
-                $plan['is_work'] = true;
-                $plan['start'] = $det['start'];
-                $plan['end'] = $det['end'];
-                $plan['overnight'] = (bool)$det['overnight'];
-                $plan['break_start'] = $det['break_start'];
-                $plan['break_end'] = $det['break_end'];
-                $plan['break_minutes'] = (int)$det['break'];
-                $plan['schedule_name'] = 'Авто · ' . $det['label'];
-            } else {
-                $holiday = $plan['holiday'] ?? null;
-                if ($holiday !== null && (int)$holiday['is_working_day'] === 0) {
-                    $plan['leave_type'] = 'holiday';
-                    $plan['schedule_name'] = 'Праздник: ' . $holiday['name'];
-                }
+                $isNext = !empty($plan['overnight']) && strlen((string)$ovr['manual_last_out']) <= 5 && $plan['start'] !== null && $ovr['manual_last_out'] < $plan['start'];
+                $lastOut = self::normalizeManualTime($isNext ? $nextDate : $date, (string)$ovr['manual_last_out'], false);
             }
         }
 
@@ -1028,38 +728,45 @@ final class AttendanceCalculator
                     $status = 'absent';
                 }
             } else {
-                $inTs = strtotime($firstIn);
-                if ($planStartTs !== null && !$isExcusedLate) {
-                    $diffLate = (int)floor(($inTs - $planStartTs) / 60);
-                    if ($diffLate > (int)$plan['grace_late']) {
-                        $lateMinutes = $diffLate;
-                    }
-                }
+                $shiftStillOpen = (($date === $todayDate || (!empty($plan['overnight']) && $nextDate === $todayDate)) && $planEndTs !== null && $nowTs < $planEndTs);
 
-                $shiftStillOpen = ($date === $todayDate && $planEndTs !== null && $nowTs < $planEndTs);
-                if ($lastOut !== null && $planEndTs !== null) {
-                    $outTs = strtotime($lastOut);
-                    if (!$shiftStillOpen) {
-                        $diffEarly = (int)floor(($planEndTs - $outTs) / 60);
-                        if ($diffEarly > (int)$plan['grace_early']) {
-                            $earlyLeaveMinutes = $diffEarly;
+                if (!empty($plan['free_passes'])) {
+                    $lateMinutes = 0;
+                    $earlyLeaveMinutes = 0;
+                    $status = $shiftStillOpen ? 'working_now' : 'on_time';
+                } else {
+                    $inTs = strtotime($firstIn);
+                    if ($planStartTs !== null && !$isExcusedLate) {
+                        $diffLate = (int)floor(($inTs - $planStartTs) / 60);
+                        if ($diffLate > (int)$plan['grace_late']) {
+                            $lateMinutes = $diffLate;
                         }
                     }
-                    if ($workedMinutes > $plannedMinutes + 15) {
-                        $overtimeMinutes = $workedMinutes - $plannedMinutes;
-                    }
-                }
 
-                if ($lateMinutes > 0 && $earlyLeaveMinutes > 0) {
-                    $status = 'late_and_early';
-                } elseif ($lateMinutes > 0) {
-                    $status = 'late';
-                } elseif ($earlyLeaveMinutes > 0) {
-                    $status = 'early_leave';
-                } elseif ($shiftStillOpen && $lastOut === null) {
-                    $status = 'working_now';
-                } else {
-                    $status = 'on_time';
+                    if ($lastOut !== null && $planEndTs !== null) {
+                        $outTs = strtotime($lastOut);
+                        if (!$shiftStillOpen) {
+                            $diffEarly = (int)floor(($planEndTs - $outTs) / 60);
+                            if ($diffEarly > (int)$plan['grace_early']) {
+                                $earlyLeaveMinutes = $diffEarly;
+                            }
+                        }
+                        if ($workedMinutes > $plannedMinutes + 15) {
+                            $overtimeMinutes = $workedMinutes - $plannedMinutes;
+                        }
+                    }
+
+                    if ($lateMinutes > 0 && $earlyLeaveMinutes > 0) {
+                        $status = 'late_and_early';
+                    } elseif ($lateMinutes > 0) {
+                        $status = 'late';
+                    } elseif ($earlyLeaveMinutes > 0) {
+                        $status = 'early_leave';
+                    } elseif ($shiftStillOpen && $lastOut === null) {
+                        $status = 'working_now';
+                    } else {
+                        $status = 'on_time';
+                    }
                 }
             }
         }
@@ -1079,7 +786,6 @@ final class AttendanceCalculator
             'date' => $date,
             'is_workday' => (bool)$plan['is_work'],
             'overnight' => (bool)$plan['overnight'],
-            'detected_shift' => $detectedShift,
             'attendance_mode' => (string)($employee['attendance_mode'] ?? 'schedule'),
             'schedule_id' => $plan['schedule_id'],
             'schedule_name' => $plan['schedule_name'],
@@ -1427,7 +1133,7 @@ final class AttendanceCalculator
 
         $nextDate = date('Y-m-d', strtotime($date . ' +1 day'));
         $evStmt = $pdo->prepare('SELECT * FROM raw_events WHERE employee_id = ? AND event_time >= ? AND event_time <= ? ORDER BY event_time ASC');
-        $evStmt->execute([$employeeId, $date . ' 00:00:00', $nextDate . ' 13:00:00']);
+        $evStmt->execute([$employeeId, $date . ' 00:00:00', $nextDate . ' 12:00:00']);
         $passes = [];
         $apMap = $ctx['access_points'] ?? [];
         $brMap = $ctx['branches'] ?? [];
@@ -1472,7 +1178,7 @@ final class AttendanceCalculator
             : ($date === $today ? date('H:i') : '23:59');
 
         $cutoffDt = $date . ' ' . $asOfTime . ':59';
-        $windowStart = date('Y-m-d 05:00:00', strtotime($date . ' -1 day'));
+        $windowStart = date('Y-m-d 06:00:00', strtotime($date . ' -1 day'));
 
         $structure = self::loadStructure($pdo);
         $branches = $structure['branches'];
@@ -1645,8 +1351,10 @@ final class AttendanceCalculator
                 }
             }
 
-            $lastYestDir = $yestEvs !== [] ? (string)$yestEvs[count($yestEvs) - 1]['direction'] : null;
-            $fromNightShift = ($lastYestDir === 'in');
+            $lastYestEv = $yestEvs !== [] ? $yestEvs[count($yestEvs) - 1] : null;
+            $lastYestDir = $lastYestEv !== null ? (string)$lastYestEv['direction'] : null;
+            $lastYestTime = $lastYestEv !== null ? substr((string)$lastYestEv['event_time'], 11, 8) : '';
+            $fromNightShift = ($lastYestDir === 'in') && ($lastYestTime >= '16:00:00' || $asOfTime <= '11:30' || $todayEvs !== []);
             $hasTodayEntry = false;
             foreach ($todayEvs as $te) {
                 if ((string)$te['direction'] !== 'out') {
@@ -1672,7 +1380,7 @@ final class AttendanceCalculator
 
             // Earliest KPP entry relevant for today
             $firstInEv = null;
-            if ($fromNightShift && $yestEvs !== []) {
+            if ($isNightShiftContinuation && $yestEvs !== []) {
                 foreach ($yestEvs as $ye) {
                     if ($ye['direction'] === 'in') {
                         $firstInEv = $ye;
@@ -1957,6 +1665,396 @@ final class AttendanceCalculator
             'rows' => $filteredRows,
             'canteen_rows' => $canteenRows,
         ];
+    }
+
+    private static function resolveAutoPlanAndEvents(
+        array $employee,
+        string $date,
+        string $prevDate,
+        string $nextDate,
+        array $plan,
+        array $ctx,
+        int $nowTs,
+        string $todayDate
+    ): array {
+        $empId = (int)$employee['id'];
+        $rules = $plan['auto_rules'] ?? [];
+        $shifts = array_values(array_filter(
+            (array)($rules['shifts'] ?? []),
+            static fn($s) => is_array($s) && !empty($s['start']) && !empty($s['end'])
+        ));
+        $freePasses = !empty($rules['free_passes']);
+        $offBehavior = (string)($rules['off_day_behavior'] ?? 'shift_off');
+        $ovr = $plan['override'] ?? null;
+        $holiday = $ctx['holidays'][$date] ?? null;
+
+        $eventsByDate = $ctx['events'][$empId] ?? [];
+        $evToday = $eventsByDate[$date] ?? [];
+        $evNext = $eventsByDate[$nextDate] ?? [];
+
+        $prevCarriedOver = self::didPrevDayCarryOver($eventsByDate, $prevDate, $freePasses);
+
+        // Extract events belonging to a shift starting on $date
+        $todayOwnEvents = [];
+        if ($prevCarriedOver) {
+            if ($freePasses) {
+                $collecting = false;
+                foreach ($evToday as $ev) {
+                    $t = substr((string)$ev['event_time'], 11, 8);
+                    if (!$collecting && $t < '10:30:00') {
+                        continue;
+                    }
+                    $collecting = true;
+                    $todayOwnEvents[] = $ev;
+                }
+            } else {
+                $collecting = false;
+                foreach ($evToday as $ev) {
+                    $t = substr((string)$ev['event_time'], 11, 8);
+                    if (!$collecting && (string)$ev['direction'] === 'out' && $t < '11:30:00') {
+                        continue;
+                    }
+                    $collecting = true;
+                    $todayOwnEvents[] = $ev;
+                }
+            }
+        } else {
+            $todayOwnEvents = $evToday;
+        }
+
+        // Determine entry time on $date (from KPP or manual override)
+        $firstInTime = null;
+        if ($ovr !== null && !empty($ovr['manual_first_in'])) {
+            $firstInTime = self::normalizeManualTime($date, (string)$ovr['manual_first_in'], false);
+        } elseif ($todayOwnEvents !== []) {
+            if ($freePasses) {
+                $firstInTime = (string)$todayOwnEvents[0]['event_time'];
+            } else {
+                foreach ($todayOwnEvents as $ev) {
+                    if ((string)$ev['direction'] !== 'out') {
+                        $firstInTime = (string)$ev['event_time'];
+                        break;
+                    }
+                }
+            }
+        }
+
+        // Helper to build final break settings for a chosen shift
+        $buildBreak = static function (?array $shift) use ($rules, $plan): array {
+            $bs = !empty($shift['break_start']) ? (string)$shift['break_start'] : (!empty($rules['break_start']) ? (string)$rules['break_start'] : null);
+            $be = !empty($shift['break_end']) ? (string)$shift['break_end'] : (!empty($rules['break_end']) ? (string)$rules['break_end'] : null);
+            if ($bs === null || $be === null) {
+                $bs = null;
+                $be = null;
+            }
+            $bm = self::calcBreakDuration($bs, $be, (int)($shift['break'] ?? $plan['break_minutes'] ?? 0));
+            return [$bs, $be, $bm];
+        };
+
+        // Case 1: No shift started on $date -> determine workday vs rest day
+        if ($firstInTime === null) {
+            if ($holiday !== null && (int)$holiday['is_working_day'] === 0) {
+                $plan['is_work'] = false;
+                $plan['leave_type'] = 'holiday';
+                $plan['schedule_name'] = 'Праздник: ' . $holiday['name'];
+                $plan['schedule_color'] = '#64748b';
+                $plan['break_minutes'] = 0;
+                return [$plan, []];
+            }
+
+            $dow = (int)date('N', strtotime($date));
+            $isWeekday = ($dow <= 5) || ($holiday !== null && (int)$holiday['is_working_day'] === 1);
+
+            $sameDayShifts = array_values(array_filter(
+                $shifts,
+                static fn($s) => empty($s['overnight']) && empty($s['is_24h'])
+            ));
+            usort($sameDayShifts, static fn($a, $b) => self::hmToMin((string)$a['end']) <=> self::hmToMin((string)$b['end']));
+            $defaultDayShift = $sameDayShifts[0] ?? ($shifts[0] ?? null);
+
+            $isWorkRequired = false;
+            if ($offBehavior === 'weekday_required') {
+                $isWorkRequired = $isWeekday;
+            } elseif ($offBehavior === 'infer_from_history') {
+                $hasMorningExitFromPrev = ($prevCarriedOver && $evToday !== [] && (string)$evToday[0]['direction'] === 'out' && substr((string)$evToday[0]['event_time'], 11, 8) < '11:30:00');
+                $isShiftWorker = $hasMorningExitFromPrev || self::isEmployeeShiftWorkerInContext($empId, $ctx);
+                $isWorkRequired = !$isShiftWorker && $isWeekday && $defaultDayShift !== null;
+            }
+
+            if ($isWorkRequired && $defaultDayShift !== null) {
+                $sStart = (string)$defaultDayShift['start'];
+                $sEnd = (string)$defaultDayShift['end'];
+                $sOvernight = !empty($defaultDayShift['overnight']);
+                $sIs24h = !empty($defaultDayShift['is_24h']) || ($sOvernight && $sStart === $sEnd);
+                if (!$sOvernight && !$sIs24h && $holiday !== null && (int)$holiday['is_working_day'] === 1) {
+                    $short = (int)($holiday['shortened_minutes'] ?? 0);
+                    if ($short > 0) {
+                        $sEnd = date('H:i', strtotime($date . ' ' . $sEnd . ':00') - $short * 60);
+                    }
+                }
+                [$bs, $be, $bm] = $buildBreak($defaultDayShift);
+                $plan['is_work'] = true;
+                $plan['start'] = $sStart;
+                $plan['end'] = $sEnd;
+                $plan['overnight'] = $sOvernight;
+                $plan['is_24h'] = $sIs24h;
+                $plan['break_start'] = $bs;
+                $plan['break_end'] = $be;
+                $plan['break_minutes'] = $bm;
+                $plan['schedule_name'] = $plan['schedule_name'] . (!empty($defaultDayShift['label']) ? ' · ' . $defaultDayShift['label'] : '');
+                return [$plan, []];
+            }
+
+            $plan['is_work'] = false;
+            $plan['leave_type'] = null;
+            $plan['break_minutes'] = 0;
+            $plan['schedule_name'] = $plan['schedule_name'] . ' · Выходной';
+            return [$plan, []];
+        }
+
+        // Case 2: Employee started a shift on $date -> match best shift from $shifts
+        $inHm = substr($firstInTime, 11, 5);
+        $inMin = self::hmToMin($inHm);
+        $lastTodayEv = $todayOwnEvents !== [] ? $todayOwnEvents[count($todayOwnEvents) - 1] : null;
+        $lastTodayDir = $lastTodayEv !== null ? (string)$lastTodayEv['direction'] : null;
+
+        // Collect candidate next-morning closing events from $evNext
+        $nextMorningEvents = [];
+        if ($freePasses) {
+            $hasNextAfternoon = self::hasEventAtOrAfter($evNext, '11:00:00');
+            foreach ($evNext as $ev) {
+                $t = substr((string)$ev['event_time'], 11, 8);
+                if ($t >= '10:30:00') {
+                    break;
+                }
+                if ($hasNextAfternoon && (string)$ev['direction'] !== 'out') {
+                    break;
+                }
+                $nextMorningEvents[] = $ev;
+            }
+        } elseif ($lastTodayDir === 'in' || $inHm >= '16:00') {
+            $sawLateMorningOut = false;
+            foreach ($evNext as $ev) {
+                $t = substr((string)$ev['event_time'], 11, 8);
+                if ($t >= '11:30:00') {
+                    break;
+                }
+                $dir = (string)$ev['direction'];
+                if ($inHm < '16:00') {
+                    if ($dir !== 'out') {
+                        break;
+                    }
+                    $nextMorningEvents[] = $ev;
+                } else {
+                    if ($sawLateMorningOut && $dir !== 'out') {
+                        break;
+                    }
+                    $nextMorningEvents[] = $ev;
+                    if ($dir === 'out' && $t >= '04:00:00') {
+                        $sawLateMorningOut = true;
+                    }
+                }
+            }
+        }
+
+        $nextMorningOut = null;
+        foreach ($nextMorningEvents as $ev) {
+            if ($freePasses || (string)$ev['direction'] === 'out') {
+                $nextMorningOut = (string)$ev['event_time'];
+            }
+        }
+
+        $chosen = null;
+        if ($shifts !== []) {
+            $eveningShifts = array_values(array_filter($shifts, static fn($s) => self::hmToMin((string)$s['start']) >= 960));
+            $dayShifts = array_values(array_filter($shifts, static fn($s) => self::hmToMin((string)$s['start']) < 960));
+
+            if ($inMin >= 960 && $eveningShifts !== []) {
+                usort($eveningShifts, static fn($a, $b) => abs(self::hmToMin((string)$a['start']) - $inMin) <=> abs(self::hmToMin((string)$b['start']) - $inMin));
+                $chosen = $eveningShifts[0];
+            } elseif ($inMin >= 960 && !$freePasses) {
+                $chosen = [
+                    'label' => 'Ночь 20:00–08:00 (авто)',
+                    'start' => '20:00',
+                    'end' => '08:00',
+                    'overnight' => true,
+                    'is_24h' => false,
+                    'break_start' => '01:00',
+                    'break_end' => '02:00',
+                    'break' => 60,
+                ];
+            } else {
+                $candidates = $dayShifts !== [] ? $dayShifts : $shifts;
+                if (count($candidates) === 1) {
+                    $chosen = $candidates[0];
+                } else {
+                    $c24h = array_values(array_filter(
+                        $candidates,
+                        static fn($s) => !empty($s['is_24h']) || (!empty($s['overnight']) && self::hmToMin((string)$s['start']) < 960)
+                    ));
+                    $cSameDay = array_values(array_filter(
+                        $candidates,
+                        static fn($s) => empty($s['is_24h']) && empty($s['overnight'])
+                    ));
+                    usort($cSameDay, static fn($a, $b) => self::hmToMin((string)$a['end']) <=> self::hmToMin((string)$b['end']));
+
+                    $manualOutRaw = ($ovr !== null && !empty($ovr['manual_last_out'])) ? (string)$ovr['manual_last_out'] : null;
+                    $manualNextOut = ($manualOutRaw !== null && strlen($manualOutRaw) <= 5 && $manualOutRaw < $inHm);
+                    $nextExitDurMin = ($nextMorningOut !== null)
+                        ? (int)round((strtotime($nextMorningOut) - strtotime($firstInTime)) / 60)
+                        : null;
+                    $hasNextExit = ($nextExitDurMin !== null && $nextExitDurMin >= 16 * 60);
+                    $stillInLate = ($date === $todayDate && $lastTodayDir === 'in' && $nowTs >= strtotime($date . ' 20:30:00'));
+
+                    if ($c24h !== [] && ($hasNextExit || $stillInLate || $manualNextOut)) {
+                        $chosen = $c24h[0];
+                    } elseif ($cSameDay !== []) {
+                        $hasExitedToday = ($manualOutRaw !== null && !$manualNextOut)
+                            || ($lastTodayDir === 'out' && count($todayOwnEvents) >= 2);
+                        if ($hasExitedToday) {
+                            $outFull = ($manualOutRaw !== null && !$manualNextOut)
+                                ? self::normalizeManualTime($date, $manualOutRaw, false)
+                                : (string)$lastTodayEv['event_time'];
+                            $outTs = strtotime($outFull);
+                            $bestDiff = null;
+                            foreach ($cSameDay as $cand) {
+                                $candEndTs = strtotime($date . ' ' . $cand['end'] . ':00');
+                                $diff = abs($candEndTs - $outTs);
+                                if ($bestDiff === null || $diff < $bestDiff) {
+                                    $bestDiff = $diff;
+                                    $chosen = $cand;
+                                }
+                            }
+                        } elseif ($date === $todayDate) {
+                            foreach ($cSameDay as $cand) {
+                                $candEndTs = strtotime($date . ' ' . $cand['end'] . ':00');
+                                if ($candEndTs + 2700 >= $nowTs) {
+                                    $chosen = $cand;
+                                    break;
+                                }
+                            }
+                            if ($chosen === null) {
+                                $chosen = $cSameDay[count($cSameDay) - 1];
+                            }
+                        } else {
+                            $chosen = $cSameDay[0];
+                        }
+                    } else {
+                        $chosen = $candidates[0];
+                    }
+                }
+            }
+        }
+
+        if ($chosen === null) {
+            $chosen = ['label' => 'Смена', 'start' => '08:00', 'end' => '16:30', 'overnight' => false, 'is_24h' => false, 'break' => 30];
+        }
+
+        $sStart = (string)$chosen['start'];
+        $sEnd = (string)$chosen['end'];
+        $sOvernight = !empty($chosen['overnight']);
+        $sIs24h = !empty($chosen['is_24h']) || ($sOvernight && $sStart === $sEnd);
+
+        if (!$sOvernight && !$sIs24h && $holiday !== null && (int)$holiday['is_working_day'] === 1) {
+            $short = (int)($holiday['shortened_minutes'] ?? 0);
+            if ($short > 0) {
+                $sEnd = date('H:i', strtotime($date . ' ' . $sEnd . ':00') - $short * 60);
+            }
+        }
+
+        [$bs, $be, $bm] = $buildBreak($chosen);
+        $plan['is_work'] = true;
+        $plan['leave_type'] = null;
+        $plan['start'] = $sStart;
+        $plan['end'] = $sEnd;
+        $plan['overnight'] = $sOvernight;
+        $plan['is_24h'] = $sIs24h;
+        $plan['break_start'] = $bs;
+        $plan['break_end'] = $be;
+        $plan['break_minutes'] = $bm;
+        $plan['schedule_name'] = !empty($chosen['label']) ? (string)$chosen['label'] : $plan['schedule_name'];
+
+        $dayEvents = $todayOwnEvents;
+        if (($sOvernight || $sIs24h) && $nextMorningEvents !== []) {
+            foreach ($nextMorningEvents as $ev) {
+                $dayEvents[] = $ev;
+            }
+        }
+
+        return [$plan, $dayEvents];
+    }
+
+    private static function didPrevDayCarryOver(array $eventsByDate, string $prevDate, bool $freePasses): bool
+    {
+        $evPrev = $eventsByDate[$prevDate] ?? [];
+        if ($evPrev === []) {
+            return false;
+        }
+        $lastDir = (string)$evPrev[count($evPrev) - 1]['direction'];
+        if (!$freePasses) {
+            return $lastDir === 'in';
+        }
+        if ($lastDir === 'in' || self::hasEventAtOrAfter($evPrev, '10:30:00')) {
+            return true;
+        }
+        if (self::hasEventAtOrAfter($evPrev, '06:00:00')) {
+            $prevPrevDate = date('Y-m-d', strtotime($prevDate . ' -1 day'));
+            $evPP = $eventsByDate[$prevPrevDate] ?? [];
+            $ppCarried = ($evPP !== [] && (((string)$evPP[count($evPP) - 1]['direction'] === 'in') || self::hasEventAtOrAfter($evPP, '10:30:00')));
+            return !$ppCarried;
+        }
+        return false;
+    }
+
+    private static function hasEventAtOrAfter(array $events, string $timeStr): bool
+    {
+        foreach ($events as $ev) {
+            if (substr((string)$ev['event_time'], 11, 8) >= $timeStr) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static function isEmployeeShiftWorkerInContext(int $empId, array $ctx): bool
+    {
+        $eventsByDate = $ctx['events'][$empId] ?? [];
+        foreach ($eventsByDate as $d => $evs) {
+            if ($evs === []) {
+                continue;
+            }
+            $dow = (int)date('N', strtotime($d));
+            if ($dow >= 6) {
+                return true;
+            }
+            foreach ($evs as $ev) {
+                $t = substr((string)$ev['event_time'], 11, 8);
+                $dir = (string)$ev['direction'];
+                if ($dir !== 'out' && $t >= '15:30:00') {
+                    return true;
+                }
+                if ($dir === 'out' && $t >= '18:30:00') {
+                    return true;
+                }
+            }
+            $lastDir = (string)$evs[count($evs) - 1]['direction'];
+            if ($lastDir === 'in') {
+                $nd = date('Y-m-d', strtotime($d . ' +1 day'));
+                $nEvs = $eventsByDate[$nd] ?? [];
+                if ($nEvs !== [] && (string)$nEvs[0]['direction'] === 'out' && substr((string)$nEvs[0]['event_time'], 11, 8) < '11:30:00') {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static function hmToMin(string $hm): int
+    {
+        if (!preg_match('/^(\d{1,2}):(\d{2})/', trim($hm), $m)) {
+            return 0;
+        }
+        return ((int)$m[1]) * 60 + ((int)$m[2]);
     }
 
     private static function normalizeManualTime(string $date, string $val, bool $allowFull): string

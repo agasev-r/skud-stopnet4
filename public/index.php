@@ -172,6 +172,9 @@ if (str_starts_with($uriPath, '/api/')) {
         if ($method === 'POST' && $uriPath === '/api/schedules') {
             ScheduleController::create();
         }
+        if ($method === 'POST' && $uriPath === '/api/schedules/apply-presets') {
+            ScheduleController::applyEnterprisePresets();
+        }
         if ($method === 'PUT' && preg_match('#^/api/schedules/(\d+)$#', $uriPath, $m)) {
             ScheduleController::update((int)$m[1]);
         }
@@ -263,7 +266,7 @@ $appName = htmlspecialchars(App\Config::get('APP_NAME', 'СКУД Контрол
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title><?= $appName ?></title>
-    <link rel="stylesheet" href="/assets/css/app.css?v=11">
+    <link rel="stylesheet" href="/assets/css/app.css?v=10">
     <script src="/assets/js/chart.umd.min.js"></script>
 </head>
 <body>
@@ -404,6 +407,6 @@ $appName = htmlspecialchars(App\Config::get('APP_NAME', 'СКУД Контрол
 <?php endfor; ?>
 </datalist>
 
-<script src="/assets/js/app.js?v=11"></script>
+<script src="/assets/js/app.js?v=12"></script>
 </body>
 </html>

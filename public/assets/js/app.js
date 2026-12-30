@@ -1590,7 +1590,6 @@
                             <label>Режим посещения</label>
                             <select id="ee-mode" ${canEdit() ? '' : 'disabled'}>
                                 <option value="schedule" ${(emp.attendance_mode || 'schedule') === 'schedule' ? 'selected' : ''}>По общему графику / смене</option>
-                                <option value="auto" ${emp.attendance_mode === 'auto' ? 'selected' : ''}>Автоопределение смены (8ч / 12ч / 24ч)</option>
                                 <option value="custom" ${emp.attendance_mode === 'custom' ? 'selected' : ''}>Индивидуальный график (в профиле)</option>
                                 <option value="free" ${emp.attendance_mode === 'free' ? 'selected' : ''}>Свободное посещение (без опозданий)</option>
                             </select>
@@ -1673,9 +1672,13 @@
             <div class="page-head">
                 <div>
                     <h2>Графики работы и смены</h2>
-                    <div class="page-sub">Создавайте 5-дневные графики (8:00–16:30, 8:30–17:30), сменные циклы (2/2, день/ночь, сутки/трое) и автоопределение (8ч / 12ч / 24ч)</div>
+                    <div class="page-sub">Создавайте 5-дневные графики (8:00–16:30, 6:00–14:30), сменные циклы и автоопределение смен по КПП</div>
                 </div>
-                ${canEdit() ? `<button class="btn btn-primary btn-sm" id="sc-new-btn">+ Создать график</button>` : ''}
+                ${canEdit() ? `
+                <div class="flex gap-8 flex-wrap">
+                    <button class="btn btn-outline btn-sm" id="sc-apply-presets-btn">⚡ Автонастроить подразделения</button>
+                    <button class="btn btn-primary btn-sm" id="sc-new-btn">+ Создать график</button>
+                </div>` : ''}
             </div>
 
             <div class="cards-grid">
@@ -1683,7 +1686,7 @@
                     <div class="card">
                         <div class="card-header">
                             <h3 style="color:${esc(sc.color)}">${esc(sc.name)}</h3>
-                            <span class="badge badge-weekend">${sc.type === 'weekly' ? 'Недельный' : (sc.type === 'auto' ? 'Авто (8ч/12ч/24ч)' : 'Сменный цикл')}</span>
+                            <span class="badge badge-weekend">${sc.type === 'weekly' ? 'Недельный' : (sc.type === 'auto' ? 'Автоопределение' : 'Сменный цикл')}</span>
                         </div>
                         <div class="card-body">
                             <p class="small muted">${esc(sc.description || '')}</p>
@@ -1730,6 +1733,40 @@
         `;
 
         $('#sc-new-btn')?.addEventListener('click', () => openScheduleModal(null));
+        $('#sc-apply-presets-btn')?.addEventListener('click', () => {
+            openModal('Автонастройка графиков по подразделениям', `
+                <form id="sc-presets-form">
+                    <p class="small">
+                        Система создаст типовые графики предприятия (08:00–16:30, уборщики 06:00–14:30, суточный 24ч, смешанный 8ч/сутки, сменный 12ч, заводской цех, охрана/ПСО) и привяжет их к соответствующим подразделениям и должностям (начальник цеха, уборщик).
+                    </p>
+                    <label class="flex items-center gap-8 small mb-16" style="cursor:pointer;">
+                        <input type="checkbox" id="presets-overwrite" style="width:auto;min-width:auto;">
+                        <span>Перезаписать уже назначенные графики подразделений и должностей</span>
+                    </label>
+                    <div class="flex gap-8">
+                        <button type="submit" class="btn btn-primary">Применить правила</button>
+                        <button type="button" class="btn btn-outline" id="presets-cancel">Отмена</button>
+                    </div>
+                </form>
+            `);
+            $('#presets-cancel').addEventListener('click', closeModal);
+            $('#sc-presets-form').addEventListener('submit', async (e) => {
+                e.preventDefault();
+                try {
+                    const res = await api('/api/schedules/apply-presets', {
+                        method: 'POST',
+                        body: JSON.stringify({
+                            overwrite: $('#presets-overwrite').checked,
+                            server_id: state.filters.serverId || null,
+                        }),
+                    });
+                    toast(`Применено: графиков +${res.schedules_created}, подразделений ${res.departments_updated}, должностей ${res.employees_updated}`);
+                    closeModal();
+                    await loadMeta();
+                    await renderSchedules();
+                } catch (err) { toast(err.message, 'err'); }
+            });
+        });
         $$('.sc-edit').forEach((b) => b.addEventListener('click', () => {
             const sc = schedules.find((x) => Number(x.id) === Number(b.dataset.id));
             if (sc) openScheduleModal(sc);
@@ -1793,99 +1830,6 @@
         }));
     }
 
-    function defaultAutoShifts() {
-        return {
-            shift_8: { enabled: true, label: '8ч', start: '08:00', end: '16:30', break_start: '12:00', break_end: '12:30', break: 30, overnight: false },
-            shift_12_day: { enabled: true, label: '12ч (день)', start: '08:00', end: '20:00', break_start: '12:00', break_end: '13:00', break: 60, overnight: false },
-            shift_12_night: { enabled: true, label: '12ч (ночь)', start: '20:00', end: '08:00', break_start: '', break_end: '', break: 0, overnight: true },
-            shift_24: { enabled: true, label: '24ч (сутки)', start: '08:00', end: '08:00', break_start: '', break_end: '', break: 0, overnight: true },
-        };
-    }
-
-    function normalizeAutoShifts(raw) {
-        const defs = defaultAutoShifts();
-        const src = (raw && raw.shifts && typeof raw.shifts === 'object') ? raw.shifts : (raw || {});
-        const out = {};
-        Object.keys(defs).forEach((k) => {
-            const d = defs[k];
-            const it = (src[k] && typeof src[k] === 'object') ? src[k] : {};
-            const hasBs = Object.prototype.hasOwnProperty.call(it, 'break_start');
-            const hasBe = Object.prototype.hasOwnProperty.call(it, 'break_end');
-            const bs = (hasBs || hasBe) ? (it.break_start || '') : (d.break_start || '');
-            const be = (hasBs || hasBe) ? (it.break_end || '') : (d.break_end || '');
-            const start = normalizeTime24(it.start) || d.start;
-            const end = normalizeTime24(it.end) || d.end;
-            out[k] = {
-                enabled: Object.prototype.hasOwnProperty.call(it, 'enabled') ? !!it.enabled : d.enabled,
-                label: (it.label || d.label).trim() || d.label,
-                start,
-                end,
-                break_start: bs,
-                break_end: be,
-                break: Object.prototype.hasOwnProperty.call(it, 'break') ? Number(it.break || 0) : d.break,
-                overnight: (k === 'shift_12_night' || k === 'shift_24') ? true : (end <= start),
-            };
-        });
-        return out;
-    }
-
-    function buildAutoShiftsTableHtml(autoCfg, clsPrefix, disabledAttr = '') {
-        const cfg = normalizeAutoShifts(autoCfg);
-        const order = ['shift_8', 'shift_12_day', 'shift_12_night', 'shift_24'];
-        return `
-            <div class="table-wrap">
-                <table class="table-compact">
-                    <thead><tr><th>Вкл.</th><th>Шаблон</th><th>Начало</th><th>Конец</th><th>Обед с</th><th>Обед по</th><th>Мин.</th></tr></thead>
-                    <tbody>
-                        ${order.map((k) => {
-                            const s = cfg[k];
-                            const brk = (s.break_start && s.break_end) ? (calcLunchMins(s.break_start, s.break_end) ?? s.break) : s.break;
-                            return `<tr class="${clsPrefix}-row" data-key="${k}">
-                                <td><input type="checkbox" class="${clsPrefix}-en" data-key="${k}" ${s.enabled ? 'checked' : ''} ${disabledAttr} style="width:auto;min-width:auto;"></td>
-                                <td><strong>${esc(s.label)}</strong></td>
-                                <td>${time24Input(`class="${clsPrefix}-start time24" data-key="${k}" style="width:72px;" ${disabledAttr}`, s.start, s.start)}</td>
-                                <td>${time24Input(`class="${clsPrefix}-end time24" data-key="${k}" style="width:72px;" ${disabledAttr}`, s.end, s.end)}</td>
-                                <td>${time24Input(`class="${clsPrefix}-bs time24" data-key="${k}" style="width:72px;" ${disabledAttr}`, s.break_start || '', '—')}</td>
-                                <td>${time24Input(`class="${clsPrefix}-be time24" data-key="${k}" style="width:72px;" ${disabledAttr}`, s.break_end || '', '—')}</td>
-                                <td><input type="number" class="${clsPrefix}-brk" data-key="${k}" value="${brk}" min="0" max="360" ${disabledAttr} style="width:58px;"></td>
-                            </tr>`;
-                        }).join('')}
-                    </tbody>
-                </table>
-            </div>
-        `;
-    }
-
-    function readAutoShiftsFromRoot(root, clsPrefix) {
-        const defs = defaultAutoShifts();
-        const shifts = {};
-        Object.keys(defs).forEach((k) => {
-            const d = defs[k];
-            const enEl = $(`.${clsPrefix}-en[data-key="${k}"]`, root);
-            const stEl = $(`.${clsPrefix}-start[data-key="${k}"]`, root);
-            const enTimeEl = $(`.${clsPrefix}-end[data-key="${k}"]`, root);
-            const bsEl = $(`.${clsPrefix}-bs[data-key="${k}"]`, root);
-            const beEl = $(`.${clsPrefix}-be[data-key="${k}"]`, root);
-            const brkEl = $(`.${clsPrefix}-brk[data-key="${k}"]`, root);
-            const start = normalizeTime24(stEl?.value) || d.start;
-            const end = normalizeTime24(enTimeEl?.value) || d.end;
-            const bs = normalizeTime24(bsEl?.value);
-            const be = normalizeTime24(beEl?.value);
-            const brk = (bs && be) ? (calcLunchMins(bs, be) ?? Number(brkEl?.value || 0)) : Number(brkEl?.value || 0);
-            shifts[k] = {
-                enabled: enEl ? enEl.checked : d.enabled,
-                label: d.label,
-                start,
-                end,
-                break_start: (bs && be) ? bs : '',
-                break_end: (bs && be) ? be : '',
-                break: Math.max(0, Math.min(360, brk)),
-                overnight: (k === 'shift_12_night' || k === 'shift_24') ? true : (end <= start),
-            };
-        });
-        return shifts;
-    }
-
     function describeScheduleRules(sc) {
         const rules = sc.rules || {};
         const fmtBr = (obj) => {
@@ -1893,25 +1837,32 @@
             const be = obj?.break_end || rules.break_end;
             return (bs && be) ? ` <span class="muted">(обед ${esc(bs)}–${esc(be)})</span>` : '';
         };
-        if (sc.type === 'auto') {
-            const shifts = normalizeAutoShifts(rules);
-            const order = ['shift_8', 'shift_12_day', 'shift_12_night', 'shift_24'];
-            return order.filter((k) => shifts[k].enabled).map((k) => {
-                const s = shifts[k];
-                const tag = k === 'shift_24' ? ' (+1д)' : (s.overnight ? ' (+1д)' : '');
-                const br = (s.break_start && s.break_end) ? ` <span class="muted">(обед ${esc(s.break_start)}–${esc(s.break_end)})</span>` : (s.break > 0 ? ` <span class="muted">(обед ${s.break}м)</span>` : '');
-                return `<b>${esc(s.label)}</b>: ${esc(s.start)}–${esc(s.end)}${tag}${br}`;
-            }).join(' · ') || '<span class="muted">Нет включённых шаблонов</span>';
-        }
         if (sc.type === 'weekly') {
             const dn = { '1': 'Пн', '2': 'Вт', '3': 'Ср', '4': 'Чт', '5': 'Пт', '6': 'Сб', '7': 'Вс' };
             return Object.keys(dn).map((k) => {
                 const r = rules.days?.[k];
-                return r && r.work ? `<b>${dn[k]}</b>: ${esc(r.start)}–${esc(r.end)}${r.start === r.end ? ' (сутки 24ч)' : (r.end < r.start ? ' (ночь)' : '')}${fmtBr(r)}` : `<span class="muted">${dn[k]}: вых</span>`;
+                return r && r.work ? `<b>${dn[k]}</b>: ${esc(r.start)}–${esc(r.end)}${fmtBr(r)}` : `<span class="muted">${dn[k]}: вых</span>`;
             }).join(' · ');
         }
+        if (sc.type === 'auto') {
+            const shifts = rules.shifts || [];
+            const offMap = {
+                shift_off: 'Отсутствие = выходной смены',
+                infer_from_history: '5/2 или сутки (по истории КПП)',
+                weekday_required: 'Пн–Пт обязательны',
+            };
+            const listHtml = shifts.map((s) => {
+                const tag = s.is_24h ? ' (24ч)' : (s.overnight ? ' (ночь)' : '');
+                return `${esc(s.label || 'Смена')}: <b>${esc(s.start)}–${esc(s.end)}</b>${tag}${rules.free_passes ? '' : fmtBr(s)}`;
+            }).join(' · ');
+            const flags = [
+                offMap[rules.off_day_behavior || 'shift_off'] || '',
+                rules.free_passes ? 'Свободные проходы КПП (ПСО)' : '',
+            ].filter(Boolean).join(' · ');
+            return `${listHtml}${flags ? `<div class="muted mt-6">${esc(flags)}</div>` : ''}`;
+        }
         const cyc = rules.cycle || [];
-        return cyc.map((c, idx) => `${esc(c.label || ('День ' + (idx + 1)))}: ${c.work ? `<b>${esc(c.start)}–${esc(c.end)}</b>${c.start === c.end ? ' (сутки 24ч)' : (c.overnight || c.end < c.start ? ' (ночь)' : '')}${fmtBr(c)}` : '<span class="muted">выходной</span>'}`).join(' · ');
+        return cyc.map((c, idx) => `${esc(c.label || ('День ' + (idx + 1)))}: ${c.work ? `<b>${esc(c.start)}–${esc(c.end)}</b>${c.overnight ? ' (ночь)' : ''}${fmtBr(c)}` : '<span class="muted">выходной</span>'}`).join(' · ');
     }
 
     function openScheduleModal(sc) {
@@ -1919,7 +1870,6 @@
         const type = sc ? sc.type : 'weekly';
         const rootBStart = sc?.rules?.break_start || '12:00';
         const rootBEnd = sc?.rules?.break_end || (Number(sc?.break_minutes) === 60 ? '13:00' : '12:30');
-        const autoShifts = normalizeAutoShifts(sc && sc.type === 'auto' ? sc.rules : null);
         const weeklyDays = (sc && sc.type === 'weekly' && sc.rules?.days) ? sc.rules.days : {
             '1': { work: true, start: '08:00', end: '16:30', break_start: '12:00', break_end: '12:30', break: 30 },
             '2': { work: true, start: '08:00', end: '16:30', break_start: '12:00', break_end: '12:30', break: 30 },
@@ -1935,6 +1885,14 @@
             { label: 'Выходной', work: false },
             { label: 'Выходной', work: false },
         ];
+        const autoOffBehavior = (sc && sc.type === 'auto' && sc.rules?.off_day_behavior) ? sc.rules.off_day_behavior : 'shift_off';
+        const autoFreePasses = !!(sc && sc.type === 'auto' && sc.rules?.free_passes);
+        let autoShifts = (sc && sc.type === 'auto' && Array.isArray(sc.rules?.shifts)) ? JSON.parse(JSON.stringify(sc.rules.shifts)) : [
+            { label: 'День 08:00–16:30', start: '08:00', end: '16:30', overnight: false, is_24h: false, break_start: '12:00', break_end: '12:30', break: 30 },
+            { label: 'Смена 08:00–20:00', start: '08:00', end: '20:00', overnight: false, is_24h: false, break_start: '12:00', break_end: '13:00', break: 60 },
+            { label: 'Ночь 20:00–08:00', start: '20:00', end: '08:00', overnight: true, is_24h: false, break_start: '01:00', break_end: '02:00', break: 60 },
+            { label: 'Сутки 08:00–08:00', start: '08:00', end: '08:00', overnight: true, is_24h: true, break_start: '12:00', break_end: '13:00', break: 60 },
+        ];
 
         const dayLabels = { '1': 'Пн', '2': 'Вт', '3': 'Ср', '4': 'Чт', '5': 'Пт', '6': 'Сб', '7': 'Вс' };
 
@@ -1947,7 +1905,7 @@
                         <select id="sc-type">
                             <option value="weekly" ${type === 'weekly' ? 'selected' : ''}>Недельный (Пн–Вс)</option>
                             <option value="cycle" ${type === 'cycle' ? 'selected' : ''}>Сменный цикл (2/2, день/ночь, 1/3)</option>
-                            <option value="auto" ${type === 'auto' ? 'selected' : ''}>Автоопределение (8ч / 12ч / 24ч по КПП)</option>
+                            <option value="auto" ${type === 'auto' ? 'selected' : ''}>Автоопределение по КПП (сменный / смешанный / сутки)</option>
                         </select>
                     </div>
                     <div class="form-group"><label>Допуск опоздания (мин)</label><input type="number" id="sc-glate" value="${sc?.grace_late_minutes ?? 5}" min="0" max="120"></div>
@@ -2001,8 +1959,6 @@
                         <div class="flex gap-8 flex-wrap">
                             <button type="button" class="btn btn-outline btn-sm" id="preset-cy-22">2/2 (08–20, обед 12–13)</button>
                             <button type="button" class="btn btn-outline btn-sm" id="preset-cy-dn">День/Ночь (12–13 / 01–02)</button>
-                            <button type="button" class="btn btn-outline btn-sm" id="preset-cy-n42">Ночь 4/2 (20–08)</button>
-                            <button type="button" class="btn btn-outline btn-sm" id="preset-cy-24">Сутки 1/3 (08–08)</button>
                             <button type="button" class="btn btn-outline btn-sm" id="cyc-add">+ День цикла</button>
                         </div>
                     </div>
@@ -2015,11 +1971,38 @@
                 </div>
 
                 <div id="sc-auto-box" class="${type === 'auto' ? '' : 'hidden'}">
-                    <div class="mb-12">
-                        <strong>Автоматическое определение смены по факту проходов КПП</strong>
-                        <div class="small muted">Система сама определяет тип смены для каждого рабочего дня: 8ч, 12ч (день), 12ч (ночь) или 24ч (сутки). Если в день нет проходов — прогул не ставится.</div>
+                    <div class="form-grid mb-12">
+                        <div class="form-group">
+                            <label>Дни без прихода на КПП</label>
+                            <select id="sc-auto-off">
+                                <option value="shift_off" ${autoOffBehavior === 'shift_off' ? 'selected' : ''}>Считать выходным (сменный график)</option>
+                                <option value="infer_from_history" ${autoOffBehavior === 'infer_from_history' ? 'selected' : ''}>Авто: 5/2 Пн–Пт или выходной для суточных (смешанный)</option>
+                                <option value="weekday_required" ${autoOffBehavior === 'weekday_required' ? 'selected' : ''}>Пн–Пт обязательны (прогул при неявке)</option>
+                            </select>
+                        </div>
+                        <div class="form-group flex items-end">
+                            <label class="flex items-center gap-8" style="cursor:pointer;margin-bottom:8px;">
+                                <input type="checkbox" id="sc-auto-free" ${autoFreePasses ? 'checked' : ''} style="width:auto;min-width:auto;">
+                                <span>Свободные проходы КПП (охрана / ПСО — без опозданий и раннего ухода)</span>
+                            </label>
+                        </div>
                     </div>
-                    ${buildAutoShiftsTableHtml(autoShifts, 'au')}
+                    <div class="flex justify-between items-center flex-wrap gap-8 mb-12">
+                        <strong>Допустимые варианты смен (подбираются автоматически по времени входа и выхода)</strong>
+                        <div class="flex gap-8 flex-wrap">
+                            <button type="button" class="btn btn-outline btn-sm" id="preset-au-mix">8ч / 12ч / 24ч (смеш.)</button>
+                            <button type="button" class="btn btn-outline btn-sm" id="preset-au-12">12ч (08–20 / 20–08)</button>
+                            <button type="button" class="btn btn-outline btn-sm" id="preset-au-plant">Цех (8ч / 12ч / Сутки)</button>
+                            <button type="button" class="btn btn-outline btn-sm" id="preset-au-guard">Охрана ПСО (24ч)</button>
+                            <button type="button" class="btn btn-outline btn-sm" id="au-add">+ Добавить смену</button>
+                        </div>
+                    </div>
+                    <div class="table-wrap">
+                        <table class="table-compact">
+                            <thead><tr><th>Название смены</th><th>Начало</th><th>Конец</th><th>Ночь</th><th>24ч</th><th>Обед с</th><th>Обед по</th><th>Мин.</th><th></th></tr></thead>
+                            <tbody id="au-tbody"></tbody>
+                        </table>
+                    </div>
                 </div>
 
                 <div class="mt-16">
@@ -2110,6 +2093,54 @@
         };
         renderCycleRows();
 
+        const renderAutoRows = () => {
+            $('#au-tbody').innerHTML = autoShifts.map((s, i) => {
+                const bs = s.break_start || rootBStart;
+                const be = s.break_end || rootBEnd;
+                const bm = s.break !== undefined ? Number(s.break) : (calcLunchMins(bs, be) ?? 60);
+                return `
+                <tr>
+                    <td><input type="text" class="au-lbl" data-i="${i}" value="${esc(s.label || `Смена ${i + 1}`)}" style="width:128px;"></td>
+                    <td>${time24Input(`class="au-start time24" data-i="${i}" style="width:72px;"`, s.start || '08:00', '08:00')}</td>
+                    <td>${time24Input(`class="au-end time24" data-i="${i}" style="width:72px;"`, s.end || '16:30', '16:30')}</td>
+                    <td><input type="checkbox" class="au-night" data-i="${i}" ${s.overnight ? 'checked' : ''} style="width:auto;min-width:auto;"></td>
+                    <td><input type="checkbox" class="au-24h" data-i="${i}" ${s.is_24h ? 'checked' : ''} style="width:auto;min-width:auto;"></td>
+                    <td>${time24Input(`class="au-bs time24" data-i="${i}" style="width:72px;"`, bs, '12:00')}</td>
+                    <td>${time24Input(`class="au-be time24" data-i="${i}" style="width:72px;"`, be, '13:00')}</td>
+                    <td><input type="number" class="au-brk" data-i="${i}" value="${bm}" min="0" max="360" style="width:54px;"></td>
+                    <td><button type="button" class="btn btn-danger btn-sm au-del" data-i="${i}">✕</button></td>
+                </tr>`;
+            }).join('');
+            $$('.au-lbl').forEach((x) => x.addEventListener('change', () => { autoShifts[x.dataset.i].label = x.value; }));
+            $$('.au-start').forEach((x) => x.addEventListener('change', () => { autoShifts[x.dataset.i].start = x.value; }));
+            $$('.au-end').forEach((x) => x.addEventListener('change', () => { autoShifts[x.dataset.i].end = x.value; }));
+            $$('.au-night').forEach((x) => x.addEventListener('change', () => { autoShifts[x.dataset.i].overnight = x.checked; }));
+            $$('.au-24h').forEach((x) => x.addEventListener('change', () => {
+                autoShifts[x.dataset.i].is_24h = x.checked;
+                if (x.checked) {
+                    autoShifts[x.dataset.i].overnight = true;
+                    $(`.au-night[data-i="${x.dataset.i}"]`).checked = true;
+                }
+            }));
+            $$('.au-bs').forEach((x) => x.addEventListener('change', () => {
+                const i = x.dataset.i;
+                autoShifts[i].break_start = x.value;
+                const m = calcLunchMins(x.value, $(`.au-be[data-i="${i}"]`).value);
+                if (m !== null) { autoShifts[i].break = m; $(`.au-brk[data-i="${i}"]`).value = m; }
+            }));
+            $$('.au-be').forEach((x) => x.addEventListener('change', () => {
+                const i = x.dataset.i;
+                autoShifts[i].break_end = x.value;
+                const m = calcLunchMins($(`.au-bs[data-i="${i}"]`).value, x.value);
+                if (m !== null) { autoShifts[i].break = m; $(`.au-brk[data-i="${i}"]`).value = m; }
+            }));
+            $$('.au-brk').forEach((x) => x.addEventListener('change', () => { autoShifts[x.dataset.i].break = Number(x.value); }));
+            $$('.au-del').forEach((x) => x.addEventListener('click', () => {
+                if (autoShifts.length > 1) { autoShifts.splice(Number(x.dataset.i), 1); renderAutoRows(); }
+            }));
+        };
+        renderAutoRows();
+
         $('#sc-apply-lunch').addEventListener('click', () => {
             const bs = $('#sc-bstart').value;
             const be = $('#sc-bend').value;
@@ -2125,7 +2156,13 @@
                 c.break_end = be;
                 c.break = bm;
             });
+            autoShifts.forEach((s) => {
+                s.break_start = bs;
+                s.break_end = be;
+                s.break = bm;
+            });
             renderCycleRows();
+            renderAutoRows();
             toast(`Обед ${bs}–${be} (${bm} мин) применён ко всем дням/сменам`);
         });
 
@@ -2134,6 +2171,49 @@
             $('#sc-weekly-box').classList.toggle('hidden', v !== 'weekly');
             $('#sc-cycle-box').classList.toggle('hidden', v !== 'cycle');
             $('#sc-auto-box').classList.toggle('hidden', v !== 'auto');
+        });
+        $('#au-add').addEventListener('click', () => {
+            autoShifts.push({ label: 'Новая смена', start: '08:00', end: '16:30', overnight: false, is_24h: false, break_start: $('#sc-bstart').value, break_end: $('#sc-bend').value, break: Number($('#sc-break').value || 30) });
+            renderAutoRows();
+        });
+        $('#preset-au-mix').addEventListener('click', () => {
+            $('#sc-auto-off').value = 'infer_from_history';
+            $('#sc-auto-free').checked = false;
+            autoShifts = [
+                { label: 'День 08:00–16:30', start: '08:00', end: '16:30', overnight: false, is_24h: false, break_start: '12:00', break_end: '12:30', break: 30 },
+                { label: 'Смена 08:00–20:00', start: '08:00', end: '20:00', overnight: false, is_24h: false, break_start: '12:00', break_end: '13:00', break: 60 },
+                { label: 'Ночь 20:00–08:00', start: '20:00', end: '08:00', overnight: true, is_24h: false, break_start: '01:00', break_end: '02:00', break: 60 },
+                { label: 'Сутки 08:00–08:00', start: '08:00', end: '08:00', overnight: true, is_24h: true, break_start: '12:00', break_end: '13:00', break: 60 },
+            ];
+            renderAutoRows();
+        });
+        $('#preset-au-12').addEventListener('click', () => {
+            $('#sc-auto-off').value = 'shift_off';
+            $('#sc-auto-free').checked = false;
+            autoShifts = [
+                { label: 'Смена 08:00–20:00', start: '08:00', end: '20:00', overnight: false, is_24h: false, break_start: '12:00', break_end: '13:00', break: 60 },
+                { label: 'Ночь 20:00–08:00', start: '20:00', end: '08:00', overnight: true, is_24h: false, break_start: '01:00', break_end: '02:00', break: 60 },
+            ];
+            renderAutoRows();
+        });
+        $('#preset-au-plant').addEventListener('click', () => {
+            $('#sc-auto-off').value = 'shift_off';
+            $('#sc-auto-free').checked = false;
+            autoShifts = [
+                { label: 'День 08:00–16:30', start: '08:00', end: '16:30', overnight: false, is_24h: false, break_start: '12:00', break_end: '12:30', break: 30 },
+                { label: 'Смена 08:00–20:00', start: '08:00', end: '20:00', overnight: false, is_24h: false, break_start: '12:00', break_end: '13:00', break: 60 },
+                { label: 'Ночь 20:00–08:00', start: '20:00', end: '08:00', overnight: true, is_24h: false, break_start: '01:00', break_end: '02:00', break: 60 },
+                { label: 'Сутки 08:00–08:00', start: '08:00', end: '08:00', overnight: true, is_24h: true, break_start: '12:00', break_end: '13:00', break: 60 },
+            ];
+            renderAutoRows();
+        });
+        $('#preset-au-guard').addEventListener('click', () => {
+            $('#sc-auto-off').value = 'shift_off';
+            $('#sc-auto-free').checked = true;
+            autoShifts = [
+                { label: 'Сутки 08:00–08:00', start: '08:00', end: '08:00', overnight: true, is_24h: true, break_start: '12:00', break_end: '12:00', break: 0 },
+            ];
+            renderAutoRows();
         });
         $('#cyc-add').addEventListener('click', () => {
             cycleArr.push({ label: 'Выходной', work: false, start: '08:00', end: '20:00', break_start: $('#sc-bstart').value, break_end: $('#sc-bend').value, break: Number($('#sc-break').value || 60), overnight: false });
@@ -2177,28 +2257,6 @@
             ];
             renderCycleRows();
         });
-        $('#preset-cy-n42').addEventListener('click', () => {
-            $('#sc-bstart').value = ''; $('#sc-bend').value = ''; $('#sc-break').value = 0;
-            cycleArr = [
-                { label: 'Ночь 1', work: true, start: '20:00', end: '08:00', break_start: '', break_end: '', break: 0, overnight: true },
-                { label: 'Ночь 2', work: true, start: '20:00', end: '08:00', break_start: '', break_end: '', break: 0, overnight: true },
-                { label: 'Ночь 3', work: true, start: '20:00', end: '08:00', break_start: '', break_end: '', break: 0, overnight: true },
-                { label: 'Ночь 4', work: true, start: '20:00', end: '08:00', break_start: '', break_end: '', break: 0, overnight: true },
-                { label: 'Выходной', work: false },
-                { label: 'Выходной', work: false },
-            ];
-            renderCycleRows();
-        });
-        $('#preset-cy-24').addEventListener('click', () => {
-            $('#sc-bstart').value = ''; $('#sc-bend').value = ''; $('#sc-break').value = 0;
-            cycleArr = [
-                { label: 'Сутки', work: true, start: '08:00', end: '08:00', break_start: '', break_end: '', break: 0, overnight: true },
-                { label: 'Отсыпной', work: false },
-                { label: 'Выходной', work: false },
-                { label: 'Выходной', work: false },
-            ];
-            renderCycleRows();
-        });
 
         $('#sc-form').addEventListener('submit', async (e) => {
             e.preventDefault();
@@ -2206,7 +2264,7 @@
             const bStart = normalizeTime24($('#sc-bstart').value);
             const bEnd = normalizeTime24($('#sc-bend').value);
             let rules = { break_start: bStart, break_end: bEnd };
-            let equalStartEndLabels = [];
+            const equalStartEndLabels = [];
             if (chosenType === 'weekly') {
                 const days = {};
                 for (let d = 1; d <= 7; d++) {
@@ -2232,8 +2290,7 @@
                 }
                 rules.days = days;
             } else if (chosenType === 'cycle') {
-                const domRows = $$('#cyc-tbody tr');
-                const syncedCycle = domRows.map((tr, i) => {
+                const syncedCycle = $$('#cyc-tbody tr').map((tr, i) => {
                     const lbl = ($('.cy-lbl', tr)?.value || `День ${i + 1}`).trim();
                     const work = !!$('.cy-work', tr)?.checked;
                     if (!work) {
@@ -2259,8 +2316,31 @@
                 });
                 cycleArr = syncedCycle;
                 rules.cycle = syncedCycle;
-            } else if (chosenType === 'auto') {
-                rules = { shifts: readAutoShiftsFromRoot($('#sc-auto-box'), 'au') };
+            } else {
+                const syncedAuto = $$('#au-tbody tr').map((tr, i) => {
+                    const lbl = ($('.au-lbl', tr)?.value || `Смена ${i + 1}`).trim();
+                    const st = normalizeTime24($('.au-start', tr)?.value) || '08:00';
+                    const en = normalizeTime24($('.au-end', tr)?.value) || '16:30';
+                    const is24h = !!$('.au-24h', tr)?.checked || (st === en);
+                    const nightChk = !!$('.au-night', tr)?.checked || is24h || (en <= st);
+                    const bs = normalizeTime24($('.au-bs', tr)?.value);
+                    const be = normalizeTime24($('.au-be', tr)?.value);
+                    const brk = (bs && be) ? (calcLunchMins(bs, be) ?? Number($('.au-brk', tr)?.value || 0)) : Number($('.au-brk', tr)?.value || 0);
+                    return {
+                        label: lbl,
+                        start: st,
+                        end: en,
+                        overnight: nightChk,
+                        is_24h: is24h,
+                        break_start: (bs && be) ? bs : '',
+                        break_end: (bs && be) ? be : '',
+                        break: Math.max(0, Math.min(360, brk)),
+                    };
+                });
+                autoShifts = syncedAuto;
+                rules.off_day_behavior = $('#sc-auto-off').value;
+                rules.free_passes = $('#sc-auto-free').checked;
+                rules.shifts = syncedAuto;
             }
             if (equalStartEndLabels.length > 0) {
                 const ok = confirm(
@@ -3525,7 +3605,7 @@
                                         return `
                                         <tr class="row-click" data-date="${esc(d.date)}">
                                             <td class="tnum"><strong>${esc(d.date)}</strong></td>
-                                            <td class="small tnum">${d.planned_start ? `${esc(d.planned_start)}–${esc(d.planned_end)}${d.overnight ? ' (+1д)' : ''}${d.detected_shift ? `<div class="small muted">${esc(d.schedule_name)}</div>` : ''}` : (d.attendance_mode === 'free' ? 'Свободный' : (d.attendance_mode === 'auto' ? 'Авто' : 'Выходной'))}</td>
+                                            <td class="small tnum">${d.planned_start ? `${esc(d.planned_start)}–${esc(d.planned_end)}${d.overnight ? ' (+1д)' : ''}${d.schedule_name ? `<div class="small muted">${esc(d.schedule_name)}</div>` : ''}` : (d.attendance_mode === 'free' ? 'Свободный' : 'Выходной')}</td>
                                             <td class="tnum"><strong>${esc(d.first_in || '—')}</strong></td>
                                             <td class="tnum">${esc(d.last_out || '—')}</td>
                                             <td class="tnum">${d.worked_minutes > 0 ? fmtHM(d.worked_minutes) : '—'}</td>
@@ -3617,7 +3697,6 @@
                                         <label>Режим учёта посещаемости</label>
                                         <select id="ps-mode" ${canEdit() ? '' : 'disabled'}>
                                             <option value="schedule" ${mode === 'schedule' ? 'selected' : ''}>Общий график / смена предприятия</option>
-                                            <option value="auto" ${mode === 'auto' ? 'selected' : ''}>Автоопределение смены (8ч / 12ч / 24ч)</option>
                                             <option value="custom" ${mode === 'custom' ? 'selected' : ''}>Индивидуальный личный график (время 24ч)</option>
                                             <option value="free" ${mode === 'free' ? 'selected' : ''}>Свободное посещение (без графика и опозданий)</option>
                                         </select>
@@ -3655,12 +3734,6 @@
                                             <input type="date" id="ps-anchor" value="${esc(e.cycle_anchor_date || '')}" ${canEdit() ? '' : 'disabled'}>
                                         </div>
                                     </div>
-                                </div>
-
-                                <div id="ps-auto-box" class="guide-block ${mode === 'auto' ? '' : 'hidden'}">
-                                    <h4>Автоматическое определение смены (8ч / 12ч / 24ч по факту проходов КПП)</h4>
-                                    <p class="small muted">Для каждого дня с проходом система сама подберёт шаблон: дневная 8ч, дневная 12ч, ночная 12ч или суточная 24ч.</p>
-                                    ${buildAutoShiftsTableHtml(cs.auto || null, 'pa', canEdit() ? '' : 'disabled')}
                                 </div>
 
                                 <div id="ps-custom-box" class="guide-block ${mode === 'custom' ? '' : 'hidden'}">
@@ -3710,29 +3783,16 @@
                 $('#ps-mode')?.addEventListener('change', (ev) => {
                     const m = ev.target.value;
                     $('#ps-schedule-box').classList.toggle('hidden', m !== 'schedule');
-                    $('#ps-auto-box').classList.toggle('hidden', m !== 'auto');
                     $('#ps-custom-box').classList.toggle('hidden', m !== 'custom');
                     $('#ps-free-box').classList.toggle('hidden', m !== 'free');
                 });
 
-                const syncPsOvernight = () => {
-                    const st = normalizeTime24($('#ps-cstart')?.value);
-                    const en = normalizeTime24($('#ps-cend')?.value);
-                    if (st && en && $('#ps-cnight')) {
-                        $('#ps-cnight').value = (en <= st) ? '1' : '0';
-                    }
-                };
-                $('#ps-cstart')?.addEventListener('change', syncPsOvernight);
-                $('#ps-cend')?.addEventListener('change', syncPsOvernight);
-
                 $('#prof-settings-form')?.addEventListener('submit', async (ev) => {
                     ev.preventDefault();
                     const chosenMode = $('#ps-mode').value;
-                    const cStart = normalizeTime24($('#ps-cstart').value) || '08:30';
-                    const cEnd = normalizeTime24($('#ps-cend').value) || '17:30';
                     const customPayload = {
-                        start: cStart,
-                        end: cEnd,
+                        start: normalizeTime24($('#ps-cstart').value) || '08:30',
+                        end: normalizeTime24($('#ps-cend').value) || '17:30',
                         break_start: normalizeTime24($('#ps-cbs').value),
                         break_end: normalizeTime24($('#ps-cbe').value),
                         break_minutes: chosenMode === 'free'
@@ -3740,9 +3800,8 @@
                             : (calcLunchMins(normalizeTime24($('#ps-cbs').value), normalizeTime24($('#ps-cbe').value)) ?? 0),
                         grace_late_minutes: Number($('#ps-cgl').value || 5),
                         grace_early_minutes: Number($('#ps-cge').value || 5),
-                        overnight: $('#ps-cnight').value === '1' || (cEnd <= cStart),
+                        overnight: $('#ps-cnight').value === '1',
                         days: $$('.ps-day:checked').map((x) => Number(x.value)),
-                        auto: readAutoShiftsFromRoot($('#ps-auto-box'), 'pa'),
                     };
                     try {
                         await api(`/api/employees/${empId}`, {
