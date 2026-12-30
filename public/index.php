@@ -266,7 +266,7 @@ $appName = htmlspecialchars(App\Config::get('APP_NAME', 'СКУД Контрол
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title><?= $appName ?></title>
-    <link rel="stylesheet" href="/assets/css/app.css?v=10">
+    <link rel="stylesheet" href="/assets/css/app.css?v=11">
     <script src="/assets/js/chart.umd.min.js"></script>
 </head>
 <body>
@@ -407,6 +407,6 @@ $appName = htmlspecialchars(App\Config::get('APP_NAME', 'СКУД Контрол
 <?php endfor; ?>
 </datalist>
 
-<script src="/assets/js/app.js?v=13"></script>
+<script src="/assets/js/app.js?v=14"></script>
 </body>
 </html>

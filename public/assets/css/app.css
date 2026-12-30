@@ -394,6 +394,52 @@ tbody tr:hover { background: #f8fafc; }
 .cell-free_visit { background: #e0f2fe; color: #0369a1; }
 .cell-free_off, .cell-scheduled { background: #f8fafc; color: #94a3b8; }
 
+.matrix-wrap {
+    overflow: auto;
+    max-height: calc(100vh - 210px);
+    min-height: 360px;
+    position: relative;
+}
+.matrix-monthly th, .matrix-monthly td {
+    padding: 4px 2px;
+    font-size: 11px;
+}
+.matrix-monthly .cell-pill {
+    min-width: 28px;
+    padding: 2px 3px;
+    font-size: 11px;
+}
+.matrix-monthly thead th {
+    position: sticky;
+    top: 0;
+    z-index: 4;
+}
+.matrix-monthly th.sticky-col, .matrix-monthly td.sticky-col {
+    min-width: 170px;
+    max-width: 195px;
+    padding: 5px 8px;
+}
+.matrix-monthly thead th.sticky-col {
+    z-index: 6;
+}
+.matrix-monthly th.sticky-right, .matrix-monthly td.sticky-right {
+    position: sticky;
+    right: 0;
+    background: #fff;
+    z-index: 3;
+    border-left: 2px solid var(--border);
+    min-width: 62px;
+    padding: 5px 8px;
+}
+.matrix-monthly thead th.sticky-right {
+    background: var(--surface-2);
+    z-index: 6;
+}
+.matrix-monthly tbody tr:hover td.sticky-col,
+.matrix-monthly tbody tr:hover td.sticky-right {
+    background: #f8fafc;
+}
+
 /* Schedule & Server Cards */
 .cards-grid {
     display: grid;

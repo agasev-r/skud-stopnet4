@@ -1321,8 +1321,15 @@
             </div>
 
             <div class="card">
-                <div class="table-wrap">
-                    <table class="matrix-table">
+                <div class="card-header">
+                    <div class="small muted">Прокрутка: ползунок внизу таблицы или Shift + колесо мыши (колонка «Всего ч» закреплена справа)</div>
+                    <div class="flex gap-8">
+                        <button type="button" class="btn btn-outline btn-sm" id="mo-scroll-left">◀ Начало (1–15)</button>
+                        <button type="button" class="btn btn-outline btn-sm" id="mo-scroll-right">Конец (16–31) и Итоги ▶</button>
+                    </div>
+                </div>
+                <div class="table-wrap matrix-wrap" id="mo-matrix-wrap">
+                    <table class="matrix-table matrix-monthly">
                         <thead>
                             <tr>
                                 <th class="sticky-col">Сотрудник</th>
@@ -1330,8 +1337,8 @@
                                 <th>Явок</th>
                                 <th>Опозд.</th>
                                 <th>Прогул</th>
-                                <th>Факт ч</th>
                                 <th>Перераб. ч</th>
+                                <th class="sticky-right">Всего ч</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -1350,10 +1357,10 @@
                                     <td class="tnum">${r.summary.attended}/${r.summary.workdays}</td>
                                     <td class="tnum">${r.summary.late_count > 0 ? `<span class="badge badge-late">${r.summary.late_count}</span>` : '0'}</td>
                                     <td class="tnum">${r.summary.absent_count > 0 ? `<span class="badge badge-absent">${r.summary.absent_count}</span>` : '0'}</td>
-                                    <td class="tnum"><strong>${(r.summary.worked_minutes / 60).toFixed(1)}</strong></td>
                                     <td class="tnum">${r.summary.overtime_minutes > 0 ? `<span class="badge badge-on_time">+${(r.summary.overtime_minutes / 60).toFixed(1)}</span>` : '0.0'}</td>
+                                    <td class="sticky-right tnum"><strong>${(r.summary.worked_minutes / 60).toFixed(1)}</strong></td>
                                 </tr>
-                            `).join('') || `<tr><td colspan="36" class="muted">Нет данных</td></tr>`}
+                            `).join('') || `<tr><td colspan="37" class="muted">Нет данных</td></tr>`}
                         </tbody>
                     </table>
                 </div>
@@ -1365,6 +1372,8 @@
         $('#mo-branch').addEventListener('change', (e) => { setGlobalContext(state.filters.serverId, e.target.value); renderMonthly(); });
         $('#mo-dept').addEventListener('change', (e) => { state.filters.departmentId = e.target.value; renderMonthly(); });
         $('#mo-apply').addEventListener('click', () => { state.filters.search = $('#mo-search').value; renderMonthly(); });
+        $('#mo-scroll-left')?.addEventListener('click', () => { $('#mo-matrix-wrap')?.scrollTo({ left: 0, behavior: 'smooth' }); });
+        $('#mo-scroll-right')?.addEventListener('click', () => { const w = $('#mo-matrix-wrap'); if (w) w.scrollTo({ left: w.scrollWidth, behavior: 'smooth' }); });
         $$('.cell-pill').forEach((p) => p.addEventListener('click', () => openEmployeeDayModal(Number(p.dataset.emp), p.dataset.date)));
         $$('#view-container .emp-link').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); openEmployeeProfile(Number(a.dataset.profile)); }));
 
