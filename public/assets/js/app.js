@@ -1340,13 +1340,14 @@
                                 <th>Опозд.</th>
                                 <th>Прогул</th>
                                 <th>Перераб. ч</th>
-                                <th class="sticky-right-prev" title="Плановое количество часов по графику за месяц">План ч</th>
+                                <th class="sticky-right-prev" title="Плановое количество часов за месяц (по сменам 8 / 12 / 24 ч)">План ч</th>
                                 <th class="sticky-right" title="Фактически отработано часов за месяц">Всего ч</th>
                             </tr>
                         </thead>
                         <tbody>
                             ${rep.rows.map((r) => {
-                                const planH = (r.summary.planned_minutes / 60).toFixed(1);
+                                const planVal = Math.round((r.summary.planned_minutes / 60) * 10) / 10;
+                                const planH = Number.isInteger(planVal) ? String(planVal) : planVal.toFixed(1);
                                 const workH = (r.summary.worked_minutes / 60).toFixed(1);
                                 const diffH = (r.summary.worked_minutes - r.summary.planned_minutes) / 60;
                                 const totalTip = `Факт: ${workH} ч · План: ${planH} ч · Разница: ${diffH > 0 ? '+' : ''}${diffH.toFixed(1)} ч`;

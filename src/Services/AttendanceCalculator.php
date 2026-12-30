@@ -668,7 +668,8 @@ final class AttendanceCalculator
                 $planEndTs += 86400;
             }
             $grossPlan = (int)round(($planEndTs - $planStartTs) / 60);
-            $plannedMinutes = max(0, $grossPlan - (int)$plan['break_minutes']);
+            $rawPlannedMinutes = max(0, $grossPlan - (int)$plan['break_minutes']);
+            $plannedMinutes = self::roundPlannedMinutesToShiftNorm($rawPlannedMinutes, !empty($plan['is_24h']));
         }
 
         $workedMinutes = 0;
@@ -2047,6 +2048,27 @@ final class AttendanceCalculator
             }
         }
         return false;
+    }
+
+    private static function roundPlannedMinutesToShiftNorm(int $minutes, bool $is24h = false): int
+    {
+        if ($minutes <= 0) {
+            return 0;
+        }
+        if ($is24h) {
+            return 1440; // 24ч
+        }
+        $targets = [480, 720, 1440]; // 8ч, 12ч, 24ч
+        $best = 480;
+        $bestDiff = abs($minutes - 480);
+        foreach ($targets as $target) {
+            $diff = abs($minutes - $target);
+            if ($diff <= $bestDiff) {
+                $bestDiff = $diff;
+                $best = $target;
+            }
+        }
+        return $best;
     }
 
     private static function hmToMin(string $hm): int
