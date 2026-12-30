@@ -1339,7 +1339,7 @@
                                 <th>Явок</th>
                                 <th>Опозд.</th>
                                 <th>Прогул</th>
-                                <th>Перераб. ч</th>
+                                <th title="Разница между фактом и планом (Факт − План)">Разница ч</th>
                                 <th class="sticky-right-prev" title="Плановое количество часов за месяц (по сменам 8 / 12 / 24 ч)">План ч</th>
                                 <th class="sticky-right" title="Фактически отработано часов за месяц">Всего ч</th>
                             </tr>
@@ -1349,8 +1349,12 @@
                                 const planVal = Math.round((r.summary.planned_minutes / 60) * 10) / 10;
                                 const planH = Number.isInteger(planVal) ? String(planVal) : planVal.toFixed(1);
                                 const workH = (r.summary.worked_minutes / 60).toFixed(1);
-                                const diffH = (r.summary.worked_minutes - r.summary.planned_minutes) / 60;
-                                const totalTip = `Факт: ${workH} ч · План: ${planH} ч · Разница: ${diffH > 0 ? '+' : ''}${diffH.toFixed(1)} ч`;
+                                const diffVal = Math.round(((r.summary.worked_minutes - r.summary.planned_minutes) / 60) * 10) / 10;
+                                const diffText = diffVal > 0 ? `+${diffVal.toFixed(1)}` : diffVal.toFixed(1);
+                                const diffHtml = diffVal > 0
+                                    ? `<span class="badge badge-on_time">${diffText}</span>`
+                                    : (diffVal < 0 ? `<span class="badge badge-absent">${diffText}</span>` : '<span class="muted">0.0</span>');
+                                const totalTip = `Факт: ${workH} ч · План: ${planH} ч · Разница: ${diffText} ч`;
                                 return `
                                 <tr>
                                     <td class="sticky-col">
@@ -1366,7 +1370,7 @@
                                     <td class="tnum">${r.summary.attended}/${r.summary.workdays}</td>
                                     <td class="tnum">${r.summary.late_count > 0 ? `<span class="badge badge-late">${r.summary.late_count}</span>` : '0'}</td>
                                     <td class="tnum">${r.summary.absent_count > 0 ? `<span class="badge badge-absent">${r.summary.absent_count}</span>` : '0'}</td>
-                                    <td class="tnum">${r.summary.overtime_minutes > 0 ? `<span class="badge badge-on_time">+${(r.summary.overtime_minutes / 60).toFixed(1)}</span>` : '0.0'}</td>
+                                    <td class="tnum" title="${esc(totalTip)}">${diffHtml}</td>
                                     <td class="sticky-right-prev tnum muted" title="${esc(totalTip)}">${planH}</td>
                                     <td class="sticky-right tnum" title="${esc(totalTip)}"><strong>${workH}</strong></td>
                                 </tr>

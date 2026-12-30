@@ -188,7 +188,7 @@ final class ReportController
             $headers1[] = $dt['short'] . ' ' . $dt['dow'];
             $widths1[] = $type === 'monthly' ? 9 : 14;
         }
-        array_push($headers1, 'План дн.', 'Явок', 'Опозданий', 'Мин. опозд.', 'Прогулов', 'Отпуск/Бол.', 'План (ч)', 'Факт (ч)', 'Перераб. (ч)');
+        array_push($headers1, 'План дн.', 'Явок', 'Опозданий', 'Мин. опозд.', 'Прогулов', 'Отпуск/Бол.', 'План (ч)', 'Факт (ч)', 'Разница (ч)');
         array_push($widths1, 10, 9, 11, 12, 10, 12, 10, 10, 12);
 
         $rows1 = [];
@@ -210,7 +210,7 @@ final class ReportController
                 (int)$s['leave_days'],
                 round($s['planned_minutes'] / 60, 1),
                 round($s['worked_minutes'] / 60, 1),
-                round($s['overtime_minutes'] / 60, 1)
+                round(($s['worked_minutes'] - $s['planned_minutes']) / 60, 1)
             );
             $rows1[] = $line;
         }
