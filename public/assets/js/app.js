@@ -1290,7 +1290,7 @@
             <div class="page-head">
                 <div>
                     <h2>Месячный табель и отчёт (${esc(f.month)})</h2>
-                    <div class="page-sub">Условные коды: ✓ вовремя, +N опоздание (мин), П прогул, О отпуск, Б больничный, К командировка, В выходной. Клик по ячейке — проходы и корректировка.</div>
+                    <div class="page-sub">В ячейках: отработанные часы за смену (зелёный — вовремя, жёлтый — опоздание/ранний уход), П прогул, О отпуск, Б больничный, К командировка, В выходной, ? нет выхода. Клик по ячейке — проходы и корректировка.</div>
                 </div>
                 <div class="flex gap-8">
                     <a class="btn btn-success btn-sm" href="${expBase}&format=xlsx">⬇️ Экспорт Excel (.xlsx)</a>
@@ -1344,7 +1344,7 @@
                                     ${rep.dates.map((d) => {
                                         const c = r.days[d.date];
                                         const txt = formatMatrixCell(c, true);
-                                        const tip = `${d.date} · ${c.status_label}${c.first_in ? ' (' + c.first_in + '–' + (c.last_out || '?') + ')' : ''}${c.late_minutes ? ' +' + c.late_minutes + 'м' : ''}`;
+                                        const tip = `${d.date} · ${c.status_label}${c.first_in ? ' (' + c.first_in + '–' + (c.last_out || '?') + ')' : ''}${c.worked_minutes > 0 ? ' · ' + fmtHM(c.worked_minutes) : ''}${c.late_minutes ? ' +' + c.late_minutes + 'м' : ''}${c.early_leave_minutes ? ' -' + c.early_leave_minutes + 'м ух.' : ''}`;
                                         return `<td><span class="cell-pill cell-${esc(c.status)}" data-emp="${r.employee_id}" data-date="${d.date}" title="${esc(tip)}">${esc(txt)}</span></td>`;
                                     }).join('')}
                                     <td class="tnum">${r.summary.attended}/${r.summary.workdays}</td>
@@ -1394,9 +1394,13 @@
         if (c.status === 'absent') return compact ? 'П' : 'Прогул';
         if (c.status === 'scheduled') return '·';
         if (compact) {
+            if (Number(c.worked_minutes) > 0) {
+                const hrs = Math.round((Number(c.worked_minutes) / 60) * 10) / 10;
+                return Number.isInteger(hrs) ? String(hrs) : hrs.toFixed(1);
+            }
+            if (c.status === 'working_now') return '●';
+            if (c.missing_exit || c.first_in) return '?';
             if (c.status === 'free_visit') return 'И';
-            if (c.late_minutes > 0) return `+${c.late_minutes}`;
-            if (c.early_leave_minutes > 0) return `-${c.early_leave_minutes}`;
             return '✓';
         }
         const pair = `${c.first_in || '?'}–${c.last_out || '?'}`;

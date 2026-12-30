@@ -301,7 +301,7 @@ final class ReportController
         };
     }
 
-    private static function formatCellForExport(array $c, bool $compact): string
+    private static function formatCellForExport(array $c, bool $compact): string|int|float
     {
         $st = $c['status'];
         if ($st === 'weekend' || $st === 'free_off') {
@@ -331,10 +331,21 @@ final class ReportController
         $in = $c['first_in'] ?? '?';
         $out = $c['last_out'] ?? '?';
         if ($compact) {
+            $wm = (int)($c['worked_minutes'] ?? 0);
+            if ($wm > 0) {
+                $hrs = round($wm / 60, 1);
+                return (fmod($hrs, 1.0) === 0.0) ? (int)$hrs : $hrs;
+            }
+            if ($st === 'working_now') {
+                return 'Вх';
+            }
+            if (!empty($c['missing_exit']) || !empty($c['first_in'])) {
+                return '?';
+            }
             if ($st === 'free_visit') {
                 return 'И';
             }
-            return $c['late_minutes'] > 0 ? ('+' . $c['late_minutes'] . 'м') : ($in . '-' . $out);
+            return '—';
         }
         $late = $c['late_minutes'] > 0 ? (' (+' . $c['late_minutes'] . 'м)') : '';
         return $in . '–' . $out . $late;

@@ -407,6 +407,6 @@ $appName = htmlspecialchars(App\Config::get('APP_NAME', 'СКУД Контрол
 <?php endfor; ?>
 </datalist>
 
-<script src="/assets/js/app.js?v=12"></script>
+<script src="/assets/js/app.js?v=13"></script>
 </body>
 </html>
