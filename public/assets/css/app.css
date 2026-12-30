@@ -427,16 +427,33 @@ tbody tr:hover { background: #f8fafc; }
     right: 0;
     background: #fff;
     z-index: 3;
-    border-left: 2px solid var(--border);
-    min-width: 62px;
-    padding: 5px 8px;
+    border-left: 1px solid var(--border);
+    box-sizing: border-box;
+    width: 64px;
+    min-width: 64px;
+    max-width: 64px;
+    padding: 5px 6px;
 }
-.matrix-monthly thead th.sticky-right {
+.matrix-monthly th.sticky-right-prev, .matrix-monthly td.sticky-right-prev {
+    position: sticky;
+    right: 64px;
+    background: #fff;
+    z-index: 3;
+    border-left: 2px solid var(--border);
+    box-sizing: border-box;
+    width: 64px;
+    min-width: 64px;
+    max-width: 64px;
+    padding: 5px 6px;
+}
+.matrix-monthly thead th.sticky-right,
+.matrix-monthly thead th.sticky-right-prev {
     background: var(--surface-2);
     z-index: 6;
 }
 .matrix-monthly tbody tr:hover td.sticky-col,
-.matrix-monthly tbody tr:hover td.sticky-right {
+.matrix-monthly tbody tr:hover td.sticky-right,
+.matrix-monthly tbody tr:hover td.sticky-right-prev {
     background: #f8fafc;
 }
 

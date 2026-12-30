@@ -1285,6 +1285,8 @@
         const rep = await api(`/api/reports/monthly?${qs.toString()}`);
         const expBase = `/api/reports/export?type=monthly&month=${encodeURIComponent(f.month)}&server_id=${encodeURIComponent(f.serverId)}&branch_id=${encodeURIComponent(f.branchId)}&department_id=${encodeURIComponent(f.departmentId)}&search=${encodeURIComponent(f.search)}`;
         const t = rep.totals;
+        const stdWorkdays = rep.dates.filter((d) => !d.is_weekend).length;
+        const stdNormHours = stdWorkdays * 8;
 
         $('#view-container').innerHTML = `
             <div class="page-head">
@@ -1322,7 +1324,7 @@
 
             <div class="card">
                 <div class="card-header">
-                    <div class="small muted">Прокрутка: ползунок внизу таблицы или Shift + колесо мыши (колонка «Всего ч» закреплена справа)</div>
+                    <div class="small muted">Норма месяца (5/2): <strong>${stdNormHours} ч</strong> (${stdWorkdays} раб. дн.) · Колонки «План ч» и «Всего ч» закреплены справа · Shift + колесо мыши для прокрутки</div>
                     <div class="flex gap-8">
                         <button type="button" class="btn btn-outline btn-sm" id="mo-scroll-left">◀ Начало (1–15)</button>
                         <button type="button" class="btn btn-outline btn-sm" id="mo-scroll-right">Конец (16–31) и Итоги ▶</button>
@@ -1338,11 +1340,17 @@
                                 <th>Опозд.</th>
                                 <th>Прогул</th>
                                 <th>Перераб. ч</th>
-                                <th class="sticky-right">Всего ч</th>
+                                <th class="sticky-right-prev" title="Плановое количество часов по графику за месяц">План ч</th>
+                                <th class="sticky-right" title="Фактически отработано часов за месяц">Всего ч</th>
                             </tr>
                         </thead>
                         <tbody>
-                            ${rep.rows.map((r) => `
+                            ${rep.rows.map((r) => {
+                                const planH = (r.summary.planned_minutes / 60).toFixed(1);
+                                const workH = (r.summary.worked_minutes / 60).toFixed(1);
+                                const diffH = (r.summary.worked_minutes - r.summary.planned_minutes) / 60;
+                                const totalTip = `Факт: ${workH} ч · План: ${planH} ч · Разница: ${diffH > 0 ? '+' : ''}${diffH.toFixed(1)} ч`;
+                                return `
                                 <tr>
                                     <td class="sticky-col">
                                         <a href="#employee/${r.employee_id}" class="emp-link" data-profile="${r.employee_id}">${esc(r.full_name)}</a>
@@ -1358,9 +1366,11 @@
                                     <td class="tnum">${r.summary.late_count > 0 ? `<span class="badge badge-late">${r.summary.late_count}</span>` : '0'}</td>
                                     <td class="tnum">${r.summary.absent_count > 0 ? `<span class="badge badge-absent">${r.summary.absent_count}</span>` : '0'}</td>
                                     <td class="tnum">${r.summary.overtime_minutes > 0 ? `<span class="badge badge-on_time">+${(r.summary.overtime_minutes / 60).toFixed(1)}</span>` : '0.0'}</td>
-                                    <td class="sticky-right tnum"><strong>${(r.summary.worked_minutes / 60).toFixed(1)}</strong></td>
+                                    <td class="sticky-right-prev tnum muted" title="${esc(totalTip)}">${planH}</td>
+                                    <td class="sticky-right tnum" title="${esc(totalTip)}"><strong>${workH}</strong></td>
                                 </tr>
-                            `).join('') || `<tr><td colspan="37" class="muted">Нет данных</td></tr>`}
+                            `;
+                            }).join('') || `<tr><td colspan="${rep.dates.length + 7}" class="muted">Нет данных</td></tr>`}
                         </tbody>
                     </table>
                 </div>
